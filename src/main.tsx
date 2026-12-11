@@ -1,12 +1,5 @@
 import { createRoot } from 'react-dom/client'
-
-function App() {
-  return (
-    <main>
-      <h1>لعبة التاريخ</h1>
-      <p>بيئة التطوير جاهزة.</p>
-    </main>
-  )
-}
+import App from './App'
+import './styles.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

@@ -1,0 +1,686 @@
+import * as THREE from 'three'
+
+export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'over' | 'complete'
+
+export interface Hud {
+  phase: Phase
+  lives: number
+  score: number
+  coins: number
+  worldTime: number
+  countdown: number
+}
+
+export interface GameCallbacks {
+  onHud(hud: Hud): void
+  onQuestion(index: number): void
+}
+
+export const WORLD_SECONDS = 60
+export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
+export const MAX_LIVES = 3
+
+const LANES = [-2, 0, 2]
+const SPAWN_Z = -110
+const DESPAWN_Z = 14
+const ROW_GAP = 13
+const BASE_SPEED = 15
+const INVULN_SECONDS = 2
+const STUMBLE_SECONDS = 0.8
+const JUMP_VELOCITY = 9.5
+const GRAVITY = 28
+const SLIDE_SECONDS = 0.8
+const STAND_HEIGHT = 1.8
+const SLIDE_HEIGHT = 0.8
+
+type ObstacleKind = 'crate' | 'barrier' | 'cart'
+
+interface Obstacle {
+  kind: ObstacleKind
+  mesh: THREE.Object3D
+  depth: number
+}
+interface Coin {
+  mesh: THREE.Object3D
+  taken: boolean
+}
+interface QuestionIcon {
+  mesh: THREE.Object3D
+  index: number
+}
+
+const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.2, barrier: 0.5, cart: 2.4 }
+// ارتفاع العائق الذي يجب القفز فوقه (cart/crate) أو ما يلزم الانزلاق تحته (barrier)
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 3.4, cart: 2.4 }
+
+const box = new THREE.BoxGeometry(1, 1, 1)
+const cyl = new THREE.CylinderGeometry(1, 1, 1, 14)
+const sphere = new THREE.SphereGeometry(1, 16, 12)
+const coinGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20)
+const materials = new Map<number, THREE.MeshLambertMaterial>()
+
+function mat(color: number): THREE.MeshLambertMaterial {
+  let m = materials.get(color)
+  if (!m) {
+    m = new THREE.MeshLambertMaterial({ color })
+    materials.set(color, m)
+  }
+  return m
+}
+
+function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat(color))
+  m.scale.set(sx, sy, sz)
+  m.position.set(x, y, z)
+  return m
+}
+
+interface PlayerRig {
+  root: THREE.Group
+  body: THREE.Group
+  legL: THREE.Group
+  legR: THREE.Group
+  armL: THREE.Group
+  armR: THREE.Group
+}
+
+// مجسم مبسط للمدرس (مؤقت لحين وجود الموديل النهائي)
+function buildPlayer(): PlayerRig {
+  const root = new THREE.Group()
+  const body = new THREE.Group()
+  root.add(body)
+  body.add(part(box, 0x1f2a52, 0.75, 0.8, 0.42, 0, 1.3, 0))
+  body.add(part(box, 0xeee3cf, 0.8, 0.35, 0.46, 0, 1.55, 0.01))
+  body.add(part(box, 0xa3262f, 0.82, 0.16, 0.5, 0, 0.88, 0))
+  body.add(part(sphere, 0xc98d63, 0.3, 0.32, 0.3, 0, 1.95, 0))
+  body.add(part(sphere, 0x1b1412, 0.32, 0.26, 0.32, 0, 2.07, 0.04))
+  const mkLeg = (x: number): THREE.Group => {
+    const g = new THREE.Group()
+    g.position.set(x, 0.85, 0)
+    g.add(part(box, 0x3a2f33, 0.3, 0.85, 0.32, 0, -0.42, 0))
+    g.add(part(box, 0x5b3a26, 0.32, 0.14, 0.44, 0, -0.82, 0.06))
+    body.add(g)
+    return g
+  }
+  const mkArm = (x: number): THREE.Group => {
+    const g = new THREE.Group()
+    g.position.set(x, 1.65, 0)
+    g.add(part(box, 0xeee3cf, 0.2, 0.7, 0.22, 0, -0.32, 0))
+    g.add(part(sphere, 0xc98d63, 0.12, 0.12, 0.12, 0, -0.72, 0))
+    body.add(g)
+    return g
+  }
+  return { root, body, legL: mkLeg(-0.2), legR: mkLeg(0.2), armL: mkArm(-0.5), armR: mkArm(0.5) }
+}
+
+function buildObstacle(kind: ObstacleKind): THREE.Object3D {
+  const g = new THREE.Group()
+  if (kind === 'crate') {
+    g.add(part(box, 0x9a6a3a, 1.6, 0.9, 1.2, 0, 0.45, 0))
+    g.add(part(box, 0x7a5028, 1.64, 0.12, 1.24, 0, 0.84, 0))
+  } else if (kind === 'barrier') {
+    g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, -1, 1.7, 0))
+    g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, 1, 1.7, 0))
+    g.add(part(box, 0x1f7f86, 2.2, 2.3, 0.3, 0, 2.25, 0))
+  } else {
+    g.add(part(box, 0x8a5a30, 1.9, 1.3, 2.2, 0, 0.85, 0))
+    for (const z of [-0.8, 0.8]) {
+      g.add(part(cyl, 0x3d2a18, 0.6, 0.12, 0.6, 1, 0.6, z).rotateZ(Math.PI / 2))
+      g.add(part(cyl, 0x3d2a18, 0.6, 0.12, 0.6, -1, 0.6, z).rotateZ(Math.PI / 2))
+    }
+    g.add(part(cyl, 0x9a6a3a, 0.45, 0.9, 0.45, -0.4, 1.95, -0.3))
+    g.add(part(cyl, 0x9a6a3a, 0.45, 0.9, 0.45, 0.4, 1.95, 0.4))
+  }
+  return g
+}
+
+function buildCoin(): THREE.Object3D {
+  const m = new THREE.Mesh(coinGeo, mat(0xf2b429))
+  m.rotation.x = Math.PI / 2
+  const g = new THREE.Group()
+  g.add(m)
+  return g
+}
+
+function buildQuestionIcon(): THREE.Object3D {
+  const g = new THREE.Group()
+  g.add(part(box, 0xf6e7bd, 1.3, 0.12, 1.0, 0, 0, 0))
+  g.add(part(sphere, 0xffd34d, 0.35, 0.35, 0.35, 0, 0.5, 0))
+  const glow = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.25 }))
+  glow.scale.set(1, 1, 1)
+  g.add(glow)
+  return g
+}
+
+export class Game {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera = new THREE.PerspectiveCamera(70, 0.56, 0.1, 200)
+  private player = buildPlayer()
+  private raf = 0
+  private last = 0
+  private resizeObserver: ResizeObserver
+
+  private obstacles: Obstacle[] = []
+  private coinsList: Coin[] = []
+  private questionIcons: QuestionIcon[] = []
+  private scenery: THREE.Object3D[] = []
+  private dashes: THREE.Object3D[] = []
+
+  private phase: Phase = 'ready'
+  private lives = MAX_LIVES
+  private score = 0
+  private coinCount = 0
+  private worldTime = 0
+  private countdown = 3
+  private countdownT = 0
+  private nextQuestion = 0
+  private rowDistance = 0
+  private quietRows = 0
+
+  private lane = 1
+  private x = 0
+  private y = 0
+  private vy = 0
+  private slideT = 0
+  private invuln = 0
+  private stumbleT = 0
+  private speedFactor = 1
+  private runPhase = 0
+
+  private lastHud = ''
+  private touchStart: { id: number; x: number; y: number; fired: boolean } | null = null
+
+  constructor(private container: HTMLElement, private cb: GameCallbacks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.domElement.style.display = 'block'
+    this.renderer.domElement.style.touchAction = 'none'
+    container.appendChild(this.renderer.domElement)
+
+    this.scene.background = new THREE.Color(0x8fd0ff)
+    this.scene.fog = new THREE.Fog(0xf3dcae, 45, 115)
+    this.scene.add(new THREE.HemisphereLight(0xfff4dc, 0x9a7c5a, 1.5))
+    const sun = new THREE.DirectionalLight(0xfff1cf, 1.6)
+    sun.position.set(-6, 14, 8)
+    this.scene.add(sun)
+
+    this.buildWorld()
+    this.scene.add(this.player.root)
+
+    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver.observe(container)
+    this.resize()
+
+    container.addEventListener('pointerdown', this.onPointerDown)
+    container.addEventListener('pointermove', this.onPointerMove)
+    container.addEventListener('pointerup', this.onPointerEnd)
+    container.addEventListener('pointercancel', this.onPointerEnd)
+    window.addEventListener('keydown', this.onKey)
+
+    this.reset()
+    this.last = performance.now()
+    this.raf = requestAnimationFrame(this.frame)
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf)
+    this.resizeObserver.disconnect()
+    this.container.removeEventListener('pointerdown', this.onPointerDown)
+    this.container.removeEventListener('pointermove', this.onPointerMove)
+    this.container.removeEventListener('pointerup', this.onPointerEnd)
+    this.container.removeEventListener('pointercancel', this.onPointerEnd)
+    window.removeEventListener('keydown', this.onKey)
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+
+  start(): void {
+    this.reset()
+    this.phase = 'countdown'
+    this.countdown = 3
+    this.countdownT = 0
+    this.emit(true)
+  }
+
+  answerQuestion(correct: boolean): void {
+    if (this.phase !== 'question') return
+    if (correct) {
+      this.score += 100
+    } else {
+      this.lives -= 1
+    }
+    if (this.lives <= 0) {
+      this.phase = 'over'
+    } else {
+      this.phase = 'running'
+      this.speedFactor = 0.6
+    }
+    this.emit(true)
+  }
+
+  // ---------- العالم ----------
+  private buildWorld(): void {
+    const ground = part(box, 0xb08a66, 7.2, 0.2, 260, 0, -0.1, -90)
+    this.scene.add(ground)
+    for (const side of [-1, 1]) {
+      this.scene.add(part(box, 0xcfae80, 2.4, 0.35, 260, side * 4.8, 0.05, -90))
+    }
+    for (let i = 0; i < 20; i++) {
+      for (const x of [-1, 1]) {
+        const d = part(box, 0x8d6c4c, 0.14, 0.04, 2.4, x, 0.02, -i * 7)
+        this.scene.add(d)
+        this.dashes.push(d)
+      }
+    }
+    const palette = [0xd9b98a, 0xc99a64, 0xe3c79a, 0xb98558]
+    for (let i = 0; i < 14; i++) {
+      for (const side of [-1, 1]) {
+        const w = 4 + Math.random() * 2.5
+        const h = 6 + Math.random() * 8
+        const b = new THREE.Group()
+        b.add(part(box, palette[(i + (side > 0 ? 1 : 0)) % palette.length], w, h, 7, 0, h / 2, 0))
+        b.add(part(box, 0x5c3b22, w * 0.7, 1.2, 0.3, 0, 3.2, 3.6))
+        b.position.set(side * (7.8 + w / 2), 0, -i * 9 + 6)
+        this.scene.add(b)
+        this.scenery.push(b)
+      }
+    }
+  }
+
+  private reset(): void {
+    for (const o of this.obstacles) this.scene.remove(o.mesh)
+    for (const c of this.coinsList) this.scene.remove(c.mesh)
+    for (const q of this.questionIcons) this.scene.remove(q.mesh)
+    this.obstacles = []
+    this.coinsList = []
+    this.questionIcons = []
+    this.phase = 'ready'
+    this.lives = MAX_LIVES
+    this.score = 0
+    this.coinCount = 0
+    this.worldTime = 0
+    this.nextQuestion = 0
+    this.rowDistance = ROW_GAP
+    this.quietRows = 3
+    this.lane = 1
+    this.x = 0
+    this.y = 0
+    this.vy = 0
+    this.slideT = 0
+    this.invuln = 0
+    this.stumbleT = 0
+    this.speedFactor = 0.5
+    this.player.root.visible = true
+    this.player.root.position.set(0, 0, 0)
+    this.player.body.rotation.set(0, 0, 0)
+    this.player.body.position.set(0, 0, 0)
+    this.emit(true)
+  }
+
+  // ---------- التحكم ----------
+  private onPointerDown = (e: PointerEvent): void => {
+    this.touchStart = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false }
+  }
+  private onPointerMove = (e: PointerEvent): void => {
+    const t = this.touchStart
+    if (!t || t.fired || t.id !== e.pointerId) return
+    const dx = e.clientX - t.x
+    const dy = e.clientY - t.y
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return
+    t.fired = true
+    if (Math.abs(dx) > Math.abs(dy)) this.moveLane(dx > 0 ? 1 : -1)
+    else if (dy < 0) this.jump()
+    else this.slide()
+  }
+  private onPointerEnd = (e: PointerEvent): void => {
+    if (this.touchStart?.id === e.pointerId) this.touchStart = null
+  }
+  private onKey = (e: KeyboardEvent): void => {
+    const k = e.key
+    if (k === 'ArrowLeft' || k === 'a') this.moveLane(-1)
+    else if (k === 'ArrowRight' || k === 'd') this.moveLane(1)
+    else if (k === 'ArrowUp' || k === 'w' || k === ' ') this.jump()
+    else if (k === 'ArrowDown' || k === 's') this.slide()
+  }
+
+  private canControl(): boolean {
+    return this.phase === 'running' || this.phase === 'countdown'
+  }
+  private moveLane(dir: number): void {
+    if (!this.canControl()) return
+    this.lane = Math.max(0, Math.min(2, this.lane + dir))
+  }
+  private jump(): void {
+    if (!this.canControl() || this.y > 0.01) return
+    this.vy = JUMP_VELOCITY
+    this.slideT = 0
+  }
+  private slide(): void {
+    if (!this.canControl()) return
+    if (this.y > 0.01) this.vy = -16
+    this.slideT = SLIDE_SECONDS
+  }
+
+  // ---------- الحلقة ----------
+  private frame = (now: number): void => {
+    const dt = Math.min(0.05, (now - this.last) / 1000)
+    this.last = now
+    this.update(dt)
+    this.renderer.render(this.scene, this.camera)
+    this.raf = requestAnimationFrame(this.frame)
+  }
+
+  private update(dt: number): void {
+    if (this.phase === 'countdown') {
+      this.countdownT += dt
+      this.countdown = 3 - Math.floor(this.countdownT)
+      if (this.countdownT >= 3) {
+        this.phase = 'running'
+        this.countdown = 0
+      }
+    }
+
+    const moving = this.phase === 'running'
+    if (moving) this.speedFactor = Math.min(1, this.speedFactor + dt / 3.5)
+    const speed = moving ? BASE_SPEED * this.speedFactor : 0
+
+    if (this.phase === 'stumble') {
+      this.stumbleT += dt
+      if (this.stumbleT >= STUMBLE_SECONDS) {
+        if (this.lives <= 0) {
+          this.phase = 'over'
+        } else {
+          this.phase = 'running'
+          this.invuln = INVULN_SECONDS
+          this.speedFactor = 0.5
+          this.player.body.rotation.x = 0
+          this.player.body.position.y = 0
+        }
+      }
+    }
+
+    if (moving) {
+      this.worldTime += dt
+      this.score += 10 * dt
+      this.runPhase += dt * (6 + speed * 0.45)
+      this.spawn(speed, dt)
+      this.collide()
+      if (this.worldTime >= WORLD_SECONDS) this.phase = 'complete'
+    }
+
+    this.movePlayer(dt)
+    this.moveWorld(speed, dt)
+    this.animatePlayer(dt)
+    this.updateCamera(dt)
+    this.emit(false)
+  }
+
+  private movePlayer(dt: number): void {
+    const targetX = LANES[this.lane]
+    this.x += (targetX - this.x) * Math.min(1, dt * 14)
+    if (this.phase === 'running' || this.phase === 'countdown') {
+      if (this.y > 0 || this.vy > 0) {
+        this.vy -= GRAVITY * dt
+        this.y += this.vy * dt
+        if (this.y <= 0) {
+          this.y = 0
+          this.vy = 0
+        }
+      }
+      if (this.slideT > 0) this.slideT -= dt
+    }
+    if (this.invuln > 0) this.invuln -= dt
+    this.player.root.position.x = this.x
+    this.player.root.position.y = this.y
+    this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
+  }
+
+  private animatePlayer(dt: number): void {
+    const p = this.player
+    if (this.phase === 'stumble') {
+      const k = Math.min(1, this.stumbleT / 0.35)
+      p.body.rotation.x = -1.4 * k
+      p.body.position.y = 0.3 * k
+      return
+    }
+    if (this.slideT > 0) {
+      p.body.rotation.x = 1.3
+      p.body.position.y = 0.3
+      p.legL.rotation.x = -0.2
+      p.legR.rotation.x = -0.2
+      return
+    }
+    p.body.rotation.x = 0
+    p.body.position.y = 0
+    if (this.y > 0.02) {
+      p.legL.rotation.x = -0.8
+      p.legR.rotation.x = 0.5
+      p.armL.rotation.x = 0.9
+      p.armR.rotation.x = 0.9
+    } else if (this.phase === 'running' || this.phase === 'countdown') {
+      const s = Math.sin(this.runPhase)
+      const amp = this.phase === 'running' ? 0.9 : 0.25
+      p.legL.rotation.x = s * amp
+      p.legR.rotation.x = -s * amp
+      p.armL.rotation.x = -s * amp
+      p.armR.rotation.x = s * amp
+    }
+    void dt
+  }
+
+  private updateCamera(dt: number): void {
+    const cx = this.camera.position.x
+    this.camera.position.x = cx + (this.x * 0.45 - cx) * Math.min(1, dt * 6)
+    this.camera.lookAt(this.camera.position.x * 0.5, 1.6, -4)
+  }
+
+  private moveWorld(speed: number, dt: number): void {
+    const dz = speed * dt
+    for (const o of this.obstacles) o.mesh.position.z += dz
+    for (const c of this.coinsList) {
+      c.mesh.position.z += dz
+      c.mesh.rotation.y += dt * 4
+    }
+    for (const q of this.questionIcons) {
+      q.mesh.position.z += dz
+      q.mesh.rotation.y += dt * 2
+      q.mesh.position.y = 1.6 + Math.sin(performance.now() / 300) * 0.15
+    }
+    for (const s of this.scenery) {
+      s.position.z += dz
+      if (s.position.z > DESPAWN_Z + 10) s.position.z -= 14 * 9
+    }
+    for (const d of this.dashes) {
+      d.position.z += dz
+      if (d.position.z > DESPAWN_Z) d.position.z -= 20 * 7
+    }
+    this.obstacles = this.obstacles.filter((o) => this.keep(o.mesh))
+    this.coinsList = this.coinsList.filter((c) => this.keep(c.mesh))
+    this.questionIcons = this.questionIcons.filter((q) => this.keep(q.mesh))
+  }
+
+  private keep(mesh: THREE.Object3D): boolean {
+    if (mesh.position.z > DESPAWN_Z) {
+      this.scene.remove(mesh)
+      return false
+    }
+    return true
+  }
+
+  // ---------- التوليد ----------
+  private spawn(speed: number, dt: number): void {
+    const target = QUESTION_TIMES[this.nextQuestion]
+    if (target !== undefined) {
+      // المسافة التي سيقطعها العالم حتى لحظة السؤال، بحسب منحنى تسارع السرعة المتوقع
+      let dist = 0
+      let factor = this.speedFactor
+      for (let t = this.worldTime; t < target; t += 0.1) {
+        factor = Math.min(1, factor + 0.1 / 3.5)
+        dist += BASE_SPEED * factor * 0.1
+      }
+      if (dist <= Math.abs(SPAWN_Z)) {
+        this.spawnQuestion(this.nextQuestion, -dist)
+        this.nextQuestion += 1
+        this.quietRows = 2
+      }
+    }
+
+    this.rowDistance += speed * dt
+    while (this.rowDistance >= ROW_GAP) {
+      this.rowDistance -= ROW_GAP
+      this.spawnRow(SPAWN_Z + this.rowDistance)
+    }
+  }
+
+  private laneBusy(lane: number, z: number, range: number): boolean {
+    return this.obstacles.some(
+      (o) => Math.abs(o.mesh.position.x - LANES[lane]) < 0.5 && Math.abs(o.mesh.position.z - z) < range,
+    )
+  }
+
+  private spawnQuestion(index: number, z: number): void {
+    const free = [0, 1, 2].filter((l) => !this.laneBusy(l, z, 10))
+    const pool = free.length ? free : [1]
+    const lane = pool[Math.floor(Math.random() * pool.length)]
+    // لو كل المسارات مشغولة، نزيل عوائق المسار المختار حول الأيقونة
+    this.obstacles = this.obstacles.filter((o) => {
+      const clash = Math.abs(o.mesh.position.x - LANES[lane]) < 0.5 && Math.abs(o.mesh.position.z - z) < 10
+      if (clash) this.scene.remove(o.mesh)
+      return !clash
+    })
+    const mesh = buildQuestionIcon()
+    mesh.position.set(LANES[lane], 1.6, z)
+    this.scene.add(mesh)
+    this.questionIcons.push({ mesh, index })
+  }
+
+  private addObstacle(kind: ObstacleKind, lane: number, z: number): void {
+    const mesh = buildObstacle(kind)
+    mesh.position.set(LANES[lane], 0, z)
+    this.scene.add(mesh)
+    this.obstacles.push({ kind, mesh, depth: OBSTACLE_DEPTH[kind] })
+  }
+
+  private addCoins(lane: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mesh = buildCoin()
+      mesh.position.set(LANES[lane], 1.1, z - i * 2)
+      this.scene.add(mesh)
+      this.coinsList.push({ mesh, taken: false })
+    }
+  }
+
+  private spawnRow(z: number): void {
+    const lane = Math.floor(Math.random() * 3)
+    if (this.quietRows > 0) {
+      this.quietRows -= 1
+      this.addCoins(lane, z, 3)
+      return
+    }
+    const roll = Math.random()
+    if (roll < 0.3) {
+      this.addCoins(lane, z, 5)
+    } else if (roll < 0.55) {
+      this.addObstacle('crate', lane, z)
+      this.addCoins((lane + 1) % 3, z, 4)
+    } else if (roll < 0.7) {
+      for (let l = 0; l < 3; l++) this.addObstacle('crate', l, z)
+    } else if (roll < 0.85) {
+      this.addObstacle('barrier', lane, z)
+      this.addObstacle('cart', (lane + 1) % 3, z)
+    } else {
+      for (let l = 0; l < 3; l++) this.addObstacle('barrier', l, z)
+    }
+  }
+
+  // ---------- التصادم ----------
+  private collide(): void {
+    const height = this.slideT > 0 ? SLIDE_HEIGHT : STAND_HEIGHT
+    for (const c of this.coinsList) {
+      if (c.taken) continue
+      const p = c.mesh.position
+      if (Math.abs(p.x - this.x) < 0.9 && Math.abs(p.z) < 0.9 && this.y < 1.9 && this.y + height > 0.7) {
+        c.taken = true
+        this.coinCount += 1
+        this.scene.remove(c.mesh)
+      }
+    }
+    this.coinsList = this.coinsList.filter((c) => !c.taken)
+
+    for (const q of this.questionIcons) {
+      const p = q.mesh.position
+      if (Math.abs(p.x - this.x) < 1 && Math.abs(p.z) < 1) {
+        this.scene.remove(q.mesh)
+        this.questionIcons = this.questionIcons.filter((i) => i !== q)
+        this.phase = 'question'
+        this.cb.onQuestion(q.index)
+        this.emit(true)
+        return
+      }
+    }
+
+    if (this.invuln > 0) return
+    for (const o of this.obstacles) {
+      const p = o.mesh.position
+      if (Math.abs(p.x - this.x) > 1.0 || Math.abs(p.z) > o.depth / 2 + 0.3) continue
+      const hit =
+        o.kind === 'barrier' ? this.slideT <= 0 : this.y < OBSTACLE_HEIGHT[o.kind]
+      if (hit) {
+        this.lives -= 1
+        this.phase = 'stumble'
+        this.stumbleT = 0
+        this.slideT = 0
+        this.emit(true)
+        return
+      }
+    }
+  }
+
+  // ---------- واجهة ----------
+  private emit(force: boolean): void {
+    const hud: Hud = {
+      phase: this.phase,
+      lives: this.lives,
+      score: Math.floor(this.score),
+      coins: this.coinCount,
+      worldTime: Math.min(WORLD_SECONDS, Math.floor(this.worldTime)),
+      countdown: this.countdown,
+    }
+    const key = JSON.stringify(hud)
+    if (!force && key === this.lastHud) return
+    this.lastHud = key
+    this.cb.onHud(hud)
+  }
+
+  private resize(): void {
+    const w = this.container.clientWidth || 1
+    const h = this.container.clientHeight || 1
+    this.renderer.setSize(w, h, false)
+    this.renderer.domElement.style.width = '100%'
+    this.renderer.domElement.style.height = '100%'
+    const aspect = w / h
+    // نريد عرضًا ظاهرًا ثابتًا تقريبًا عند اللاعب مهما كانت نسبة الشاشة
+    const halfWidth = 4.2
+    const dist = 11
+    const vfov = 2 * Math.atan(halfWidth / dist / Math.min(aspect, 0.7))
+    this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(vfov), 50, 85)
+    this.camera.aspect = aspect
+    this.camera.position.set(this.camera.position.x, 5.4, 11)
+    this.camera.updateProjectionMatrix()
+  }
+
+  // لأغراض الاختبار فقط
+  debug(): Record<string, number | string> {
+    return {
+      phase: this.phase,
+      lane: this.lane,
+      lives: this.lives,
+      y: this.y,
+      worldTime: this.worldTime,
+      obstacles: this.obstacles.length,
+      coins: this.coinsList.length,
+      questions: this.questionIcons.length,
+    }
+  }
+}
