@@ -49,7 +49,7 @@ export interface GameCallbacks {
 }
 
 export const DOUBLE_SECONDS = 10
-export const SHIELD_SECONDS = 8
+export const SHIELD_SECONDS = 10
 
 export const WORLD_SECONDS = 60
 export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
@@ -70,9 +70,16 @@ const SLIDE_SECONDS = 0.8
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
-// كل عالم تالٍ يبدأ أسرع قليلًا، وداخل العالم ترتفع السرعة تدريجيًا
+// السرعة متصلة عبر الرحلة كلها: العالم الأول يرتفع من 1 إلى 1+SPEED_RAMP،
+// وكل عالم تالٍ يكمل من حيث انتهى السابق (بلا رجوع للسرعة الأولى) ويزيد WORLD_STEP تدريجيًا
+const WORLD_STEP = 0.08
+function worldSpeedFactor(worldIndex: number, worldTime: number): number {
+  const p = Math.min(1, worldTime / WORLD_SECONDS)
+  if (worldIndex === 0) return 1 + SPEED_RAMP * p
+  return 1 + SPEED_RAMP + WORLD_STEP * (worldIndex - 1) + WORLD_STEP * p
+}
 function worldSpeed(worldIndex: number, worldTime: number): number {
-  return BASE_SPEED * (1 + 0.05 * worldIndex) * (1 + SPEED_RAMP * Math.min(1, worldTime / WORLD_SECONDS))
+  return BASE_SPEED * worldSpeedFactor(worldIndex, worldTime)
 }
 
 function signTexture(text: string): THREE.CanvasTexture {
@@ -217,6 +224,24 @@ function sprite(file: string, size: number, bottom = 0, sizeY = size): THREE.Spr
   s.scale.set(size, sizeY, 1)
   s.center.set(0.5, bottom)
   return s
+}
+
+// ---------- واجهات المباني ----------
+const FACADE_SIZE = 12
+const FACADE_COUNT = 12
+const facadeGeometry = new THREE.PlaneGeometry(FACADE_SIZE, FACADE_SIZE)
+const facadeMaterials = new Map<string, THREE.MeshBasicMaterial>()
+
+function facadeMaterial(file: string): THREE.MeshBasicMaterial {
+  let m = facadeMaterials.get(file)
+  if (!m) {
+    const tex = loader.load(`/assets/cairo/${file}`)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    m = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 })
+    facadeMaterials.set(file, m)
+  }
+  return m
 }
 
 function buildObstacle(kind: ObstacleKind): THREE.Object3D {
@@ -426,7 +451,7 @@ export class Game {
   }
 
   private speedAt(worldTime: number): number {
-    if (this.stage === 'final') return worldSpeed(this.worldCount - 1, WORLD_SECONDS) * 1.08
+    if (this.stage === 'final') return worldSpeed(this.worldCount - 1, WORLD_SECONDS) * 1.05
     return worldSpeed(this.worldIndex, worldTime)
   }
 
@@ -509,17 +534,16 @@ export class Game {
         this.props.push(prop)
       }
     }
-    const palette = [0xd9b98a, 0xc99a64, 0xe3c79a, 0xb98558]
-    for (let i = 0; i < 14; i++) {
+    // واجهات مباني مستوية على جانبي الشارع، تواجه المسار (المنظور تأتي به الكاميرا)
+    const facades = ['cairo-facade-a.png', 'cairo-facade-b.png', 'cairo-facade-c.png']
+    for (let i = 0; i < FACADE_COUNT; i++) {
       for (const side of [-1, 1]) {
-        const w = 4 + Math.random() * 2.5
-        const h = 6 + Math.random() * 8
-        const b = new THREE.Group()
-        b.add(part(box, palette[(i + (side > 0 ? 1 : 0)) % palette.length], w, h, 7, 0, h / 2, 0))
-        b.add(part(box, 0x5c3b22, w * 0.7, 1.2, 0.3, 0, 3.2, 3.6))
-        b.position.set(side * (7.8 + w / 2), 0, -i * 9 + 6)
-        this.scene.add(b)
-        this.scenery.push(b)
+        const file = facades[(i * 2 + (side > 0 ? 1 : 0)) % facades.length]
+        const plane = new THREE.Mesh(facadeGeometry, facadeMaterial(file))
+        plane.position.set(side * 6.4, FACADE_SIZE / 2, 6 - i * FACADE_SIZE)
+        plane.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2
+        this.scene.add(plane)
+        this.scenery.push(plane)
       }
     }
   }
@@ -745,7 +769,7 @@ export class Game {
     if (this.gate) this.gate.position.z += dz
     for (const s of this.scenery) {
       s.position.z += dz
-      if (s.position.z > DESPAWN_Z + 10) s.position.z -= 14 * 9
+      if (s.position.z > DESPAWN_Z + 12) s.position.z -= FACADE_COUNT * FACADE_SIZE
     }
     for (const p of this.props) {
       p.position.z += dz
