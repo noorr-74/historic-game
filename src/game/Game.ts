@@ -301,6 +301,8 @@ export class Game {
   private shieldT = 0
   private shieldMesh: THREE.Mesh
   private stumbleT = 0
+  private stumbleDur = 0.8
+  private catching = false
   private hang = 0
   private speedFactor = 1
   private runPhase = 0
@@ -379,10 +381,24 @@ export class Game {
       this.lives -= 1
     }
     if (this.lives <= 0) {
-      this.phase = 'over'
-    } else {
-      this.phase = 'running'
-      this.speedFactor = 0.6
+      this.startStumble()
+      return
+    }
+    this.phase = 'running'
+    this.speedFactor = 0.6
+    this.emit(true)
+  }
+
+  // سقطة عادية قصيرة تخصم محاولة. إذا نفدت المحاولات يمسك محمد علي بالمدرس (لقطة الإمساك) ثم تنتهي الجولة
+  private startStumble(): void {
+    this.catching = this.lives <= 0
+    this.stumbleDur = this.catching ? STUMBLE_SECONDS : 0.8
+    this.phase = 'stumble'
+    this.stumbleT = 0
+    this.slideT = 0
+    if (this.catching) {
+      this.aliMode = 'arrive'
+      this.aliT = 0
     }
     this.emit(true)
   }
@@ -649,10 +665,13 @@ export class Game {
 
     if (this.phase === 'stumble') {
       this.stumbleT += dt
-      if (this.stumbleT >= STUMBLE_SECONDS) {
+      if (this.stumbleT >= this.stumbleDur) {
         // محمد علي يغادر الكادر ويعود المدرس للجري (أو تنتهي الجولة لو نفدت المحاولات)
-        this.aliMode = 'gone'
-        this.ali.root.visible = false
+        if (this.catching) {
+          this.aliMode = 'gone'
+          this.ali.root.visible = false
+        }
+        this.catching = false
         this.hang = 0
         this.player.body.rotation.x = 0
         this.player.body.position.y = 0
@@ -713,6 +732,14 @@ export class Game {
 
   private animatePlayer(dt: number): void {
     const p = this.player
+    if (this.phase === 'stumble' && !this.catching) {
+      // سقطة عادية: يتعثر للأمام ثم ينهض سريعًا
+      const t = this.stumbleT
+      const k = ease(t / 0.3) * (1 - ease((t - 0.5) / 0.3))
+      p.body.rotation.x = -1.4 * k
+      p.body.position.y = 0.3 * k
+      return
+    }
     if (this.phase === 'stumble') {
       // يقع للأمام، ثم يرفعه محمد علي من ياقته فيتدلّى ويحرّك قدميه، ثم يُفلته
       const t = this.stumbleT
@@ -770,7 +797,7 @@ export class Game {
     this.aliT += dt
     const t = this.aliT
     if (this.phase === 'stumble') {
-      this.updateCatch()
+      if (this.catching) this.updateCatch()
       return
     }
     if (this.aliMode === 'intro') {
@@ -857,7 +884,7 @@ export class Game {
     this.camX += (this.x * 0.45 - this.camX) * Math.min(1, dt * 6)
     this.camBase.set(this.camX, 4.8, 9.6)
     this.camLook.set(this.camX * 0.5, 1.3, -6)
-    if (this.phase === 'stumble') {
+    if (this.phase === 'stumble' && this.catching) {
       // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
       const t = this.stumbleT
       const phi = 2.6 * (ease((t - 0.5) / 0.7) - ease((t - 2.25) / 0.6))
@@ -1065,11 +1092,7 @@ export class Game {
       }
       if (hit) {
         this.lives -= 1
-        this.phase = 'stumble'
-        this.stumbleT = 0
-        this.aliMode = 'arrive'
-        this.slideT = 0
-        this.emit(true)
+        this.startStumble()
         return
       }
     }
