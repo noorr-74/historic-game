@@ -10,10 +10,23 @@ export interface MixamoCharacter {
   mixer: THREE.AnimationMixer
   actions: Record<string, THREE.AnimationAction>
   bone(name: string): THREE.Bone | undefined
-  play(name: string, fade?: number): void
+  play(name: string, fade?: number, options?: PlayOptions): void
+  /** هل وصلت حركة LoopOnce إلى آخرها */
+  isFinished(name: string): boolean
+  /** اسم الحركة الجارية */
+  current(): string
   /** دوران إضافي (أويلر بالراديان) يُطبَّق فوق الحركة على عظمة محددة كل إطار؛ null يزيله */
   pose(bone: string, euler: [number, number, number] | null): void
   update(dt: number): void
+}
+
+export interface PlayOptions {
+  /** تشغيل مرة واحدة وتثبيت الإطار الأخير */
+  once?: boolean
+  timeScale?: number
+  /** إعادة التشغيل من البداية حتى لو كانت هي الحركة الجارية */
+  restart?: boolean
+  startAt?: number
 }
 
 export interface MixamoOptions {
@@ -23,6 +36,8 @@ export interface MixamoOptions {
   backImage: string
   /** الارتفاع المطلوب بوحدات اللعبة */
   height: number
+  /** حركات نحذف منها ارتفاع الورك لأن اللعبة ترفع الشخصية بنفسها (مثل القفز) */
+  noLift?: string[]
 }
 
 interface FigureImage {
@@ -261,7 +276,8 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
   for (const m of meshes) {
     isolateArms(fbx, m)
     bakeColors(m.geometry, front, back)
-    m.material = new THREE.MeshLambertMaterial({ vertexColors: true })
+    // الوجهان: الشبكة المتولدة رقيقة عند حواف المعطف فنملأ الفتحات الظاهرة من الخلف
+    m.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
     m.frustumCulled = false
   }
 
@@ -297,6 +313,22 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     const clip = clips[i].animations[0]
     if (!clip) return
     clip.name = name
+    // نثبّت الورك أفقيًا (x وz) عند أول إطار ونترك الارتفاع: اللعبة هي التي تحرك العالم،
+    // فالشخصية يجب أن تبقى في مكانها حتى لو كان ملف Mixamo بلا خيار In Place
+    const hips = clip.tracks.find((t) => t.name === 'mixamorigHips.position')
+    if (hips) {
+      const v = hips.values
+      const x0 = v[0]
+      const z0 = v[2]
+      const y0 = v[1]
+      const flat = opts.noLift?.includes(name) ?? false
+      for (let k = 0; k < v.length; k += 3) {
+        v[k] -= x0
+        v[k + 2] -= z0
+        // الارتفاع الذي تصنعه اللعبة نفسها (القفز) لا نضيفه مرتين: نُبقي الانخفاض فقط
+        if (flat) v[k + 1] = y0 + Math.min(0, v[k + 1] - y0)
+      }
+    }
     actions[name] = mixer.clipAction(clip)
   })
 
@@ -308,14 +340,29 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     mixer,
     actions,
     bone: (name) => fbx.getObjectByName(`mixamorig${name}`) as THREE.Bone | undefined,
-    play(name, fade = 0.2) {
+    play(name, fade = 0.2, options) {
       const next = actions[name]
-      if (!next || next === current) return
-      next.reset().play()
-      if (current) current.crossFadeTo(next, fade, false)
+      if (!next || (next === current && !options?.restart)) return
+      next.reset()
+      if (options?.once) {
+        next.setLoop(THREE.LoopOnce, 1)
+        next.clampWhenFinished = true
+      } else {
+        next.setLoop(THREE.LoopRepeat, Infinity)
+        next.clampWhenFinished = false
+      }
+      next.timeScale = options?.timeScale ?? 1
+      if (options?.startAt) next.time = options.startAt
+      next.play()
+      if (current && current !== next) current.crossFadeTo(next, fade, false)
       next.enabled = true
       current = next
     },
+    isFinished(name) {
+      const a = actions[name]
+      return !!a && a.time >= a.getClip().duration - 1e-3
+    },
+    current: () => current?.getClip().name ?? '',
     pose(bone, euler) {
       if (!euler) poses.delete(bone)
       else poses.set(bone, new THREE.Quaternion().setFromEuler(tmp.set(euler[0], euler[1], euler[2])))

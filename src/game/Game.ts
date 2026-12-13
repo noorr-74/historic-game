@@ -270,6 +270,7 @@ export class Game {
   private aliModel: MixamoCharacter | null = null
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
+  private playerAnim = ''
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -342,7 +343,11 @@ export class Game {
     const base = import.meta.env.BASE_URL
     loadMixamoCharacter({
       model: `${base}assets/models/ali/ali.fbx`,
-      animations: { run: `${base}assets/models/anims/run.fbx`, idle: `${base}assets/models/anims/idle.fbx` },
+      animations: {
+        run: `${base}assets/models/anims/run.fbx`,
+        idle: `${base}assets/models/anims/idle.fbx`,
+        angry: `${base}assets/models/anims/ali-angry.fbx`,
+      },
       frontImage: `${base}assets/models/ali/front.png`,
       backImage: `${base}assets/models/ali/back.png`,
       height: 2.3,
@@ -356,7 +361,14 @@ export class Game {
       .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
     loadMixamoCharacter({
       model: `${base}assets/models/teacher/teacher.fbx`,
-      animations: { run: `${base}assets/models/anims/run.fbx`, idle: `${base}assets/models/anims/idle.fbx` },
+      animations: {
+        run: `${base}assets/models/anims/run.fbx`,
+        idle: `${base}assets/models/anims/idle.fbx`,
+        jump: `${base}assets/models/anims/jump.fbx`,
+        slide: `${base}assets/models/anims/slide.fbx`,
+        trip: `${base}assets/models/anims/trip.fbx`,
+      },
+      noLift: ['jump'],
       frontImage: `${base}assets/models/teacher/front.png`,
       backImage: `${base}assets/models/teacher/back.png`,
       height: 2.15,
@@ -620,6 +632,7 @@ export class Game {
     this.player.body.rotation.set(0, 0, 0)
     this.player.body.position.set(0, 0, 0)
     this.hang = 0
+    this.playerAnim = ''
     // محمد علي يقف خلف المدرس ويلوّح بقبضته قبل الانطلاق
     this.aliMode = 'intro'
     this.aliT = 0
@@ -840,23 +853,34 @@ export class Game {
     if (!m) return
     const p = this.player
     m.root.visible = p.root.visible
-    m.root.position.set(p.root.position.x, p.root.position.y + p.body.position.y, p.root.position.z)
-    m.root.rotation.x = p.body.rotation.x
+    // الارتفاع (القفز والرفع في لقطة الإمساك) من المنطق؛ الميل والسقوط والانزلاق من حركات Mixamo نفسها
+    m.root.position.set(p.root.position.x, p.root.position.y, p.root.position.z)
+    m.root.rotation.x = 0
+
+    const t = this.stumbleT
     const airborne = this.y > 0.02 && (this.phase === 'running' || this.phase === 'countdown')
-    const flailing = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.5 && this.stumbleT < CATCH_RELEASE_AT
-    if (airborne) {
-      // قفزة: نثبّت الجري عند خطوة واسعة
-      m.play('run', 0.05)
-      m.actions.run.timeScale = 0
-    } else if (flailing) {
-      m.play('run')
-      m.actions.run.timeScale = 1.4
-    } else if (this.phase === 'running' && this.slideT <= 0) {
-      m.play('run')
-      m.actions.run.timeScale = Math.max(0.7, speed / 16)
-    } else {
-      m.play('idle')
+    let key: string
+    if (this.phase === 'stumble') {
+      if (t < 0.5) key = 'trip'
+      else if (this.catching && t < CATCH_RELEASE_AT) key = 'flail'
+      else key = this.catching ? 'idle' : 'run'
+    } else if (airborne) key = 'jump'
+    else if (this.slideT > 0) key = 'slide'
+    else if (this.phase === 'running') key = 'run'
+    else key = 'idle'
+
+    if (key !== this.playerAnim) {
+      this.playerAnim = key
+      switch (key) {
+        case 'trip': m.play('trip', 0.08, { once: true, timeScale: 1.5, restart: true }); break
+        case 'flail': m.play('run', 0.15, { timeScale: 1.4, restart: true }); break
+        case 'jump': m.play('jump', 0.06, { once: true, timeScale: 1.33, restart: true }); break
+        case 'slide': m.play('slide', 0.06, { once: true, timeScale: 1.7, restart: true }); break
+        case 'run': m.play('run', 0.15, { restart: true }); break
+        default: m.play('idle', 0.2, { restart: true })
+      }
     }
+    if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
     m.update(dt)
   }
 
@@ -871,12 +895,11 @@ export class Game {
     const now = performance.now() / 1000
     const holding = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.45 && this.stumbleT < CATCH_RELEASE_AT
     if (this.aliMode === 'intro') {
-      // واقف يشير بذراعه ناحية المدرس كأنه يعاتبه، وتهتز إشارته بسرعة
-      m.play('idle')
-      m.pose('RightArm', [-0.4, 0.8 + Math.sin(now * 12) * 0.18, 0.2])
-      // يميل للأمام ناحية المدرس ويهزّ رأسه يمينًا وشمالًا
-      m.pose('Spine1', [0.22, 0, 0])
-      m.pose('Head', [0, Math.sin(now * 3) * 0.4, 0])
+      // واقف يعاتب المدرس بحركة Mixamo جاهزة (قبضتان وإيماءات غاضبة)
+      m.play('angry')
+      m.pose('RightArm', null)
+      m.pose('Spine1', null)
+      m.pose('Head', null)
     } else if (holding) {
       // يمسك المدرس من ياقته ويهزّه
       m.play('idle')

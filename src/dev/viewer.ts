@@ -29,6 +29,7 @@ const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 1
 const controls = new OrbitControls(camera, renderer.domElement)
 let mixer: THREE.AnimationMixer | null = null
 let mixerHook: ((dt: number) => void) | null = null
+let loopOverride: (() => void) | null = null
 const clock = new THREE.Clock()
 
 function frame(root: THREE.Object3D, text: string): void {
@@ -66,24 +67,89 @@ function describe(root: THREE.Object3D): string {
   return `triangles ${Math.round(tris)} | skinned meshes ${skinned} | bones ${bones}<br>${names.join(', ')}`
 }
 
+// فحص حركات: /viewer.html?inspect=jump,slide,trip  (تقرأ /assets/models/anims/<name>.fbx)
+const inspect = params.get('inspect')
+if (inspect) {
+  const lines: string[] = []
+  for (const name of inspect.split(',')) {
+    try {
+      const a = await new FBXLoader().loadAsync(`/assets/models/anims/${name}.fbx`)
+      const clip = a.animations[0]
+      const hips = clip.tracks.find((t) => t.name === 'mixamorigHips.position')
+      let motion = ''
+      if (hips) {
+        const v = hips.values
+        const r = [0, 1, 2].map((c) => {
+          let mn = Infinity
+          let mx = -Infinity
+          for (let i = c; i < v.length; i += 3) {
+            mn = Math.min(mn, v[i])
+            mx = Math.max(mx, v[i])
+          }
+          return `${mn.toFixed(2)}..${mx.toFixed(2)}`
+        })
+        motion = `hips x ${r[0]} | y ${r[1]} | z ${r[2]}`
+      }
+      lines.push(`${name}: ${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks, ${motion}`)
+    } catch (e) {
+      lines.push(`${name}: ERROR ${String(e)}`)
+    }
+  }
+  info.innerHTML = lines.join('<br>')
+}
+
 try {
   const charName = params.get('char')
   if (charName) {
     // الشخصية الملوّنة كما ستظهر في اللعبة: /viewer.html?char=ali&play=run|idle
     const c = await loadMixamoCharacter({
       model: `/assets/models/${charName}/${charName}.fbx`,
-      animations: { run: '/assets/models/anims/run.fbx', idle: '/assets/models/anims/idle.fbx' },
+      animations: Object.fromEntries(
+        ['run', 'idle', 'jump', 'slide', 'trip', 'ali-angry'].map((n) => [n, `/assets/models/anims/${n}.fbx`]),
+      ),
       frontImage: `/assets/models/${charName}/front.png`,
       backImage: `/assets/models/${charName}/back.png`,
       height: 2,
     })
-    c.play(params.get('play') ?? 'run', 0)
+    const playName = params.get('play') ?? 'run'
+    c.play(playName, 0)
+    const at = params.get('t')
+    if (at !== null && c.actions[playName]) {
+      // تجميد الحركة عند زمن محدد لفحص وضعية بعينها
+      c.actions[playName].time = Number(at)
+      c.actions[playName].timeScale = 0
+    }
     scene.add(c.root)
     camera.position.set(0, 1.2, view === 'back' ? -6 : view === 'side' ? 0.01 : 6)
     if (view === 'side') camera.position.set(6, 1.2, 0)
     controls.target.set(0, 1, 0)
     controls.update()
     info.textContent = `${charName} | actions: ${Object.keys(c.actions).join(', ')}`
+    const sheetN = Number(params.get('sheet') ?? 0)
+    if (sheetN > 0 && c.actions[playName]) {
+      // شريط لقطات: نفس الحركة عند N لحظات متساوية الفاصل (للمراجعة البصرية)
+      const act = c.actions[playName]
+      const dur = act.getClip().duration
+      const camSheet = new THREE.PerspectiveCamera(30, innerWidth / sheetN / innerHeight, 0.1, 100)
+      if (view === 'side') camSheet.position.set(6.5, 1.2, 0)
+      else camSheet.position.set(0, 1.2, view === 'back' ? -6.5 : 6.5)
+      camSheet.lookAt(0, 1.0, 0)
+      loopOverride = () => {
+        renderer.setScissorTest(true)
+        renderer.setClearColor(0x8fa6b8)
+        renderer.clear()
+        for (let i = 0; i < sheetN; i++) {
+          const w = innerWidth / sheetN
+          renderer.setViewport(i * w, 0, w, innerHeight)
+          renderer.setScissor(i * w, 0, w, innerHeight)
+          act.time = (dur * i) / Math.max(1, sheetN - 1) * 0.999
+          act.timeScale = 0
+          c.update(0)
+          renderer.render(scene, camSheet)
+        }
+      }
+      info.textContent = `${charName} ${playName} ${dur.toFixed(2)}s × ${sheetN} frames`
+    }
     mixerHook = (dt) => c.update(dt)
     ;(window as unknown as { __c: unknown }).__c = c
   } else if (model.toLowerCase().endsWith('.fbx')) {
@@ -112,10 +178,14 @@ try {
     frame(gltf.scene, `${describe(gltf.scene)} | vertex colors: ${colored}`)
   }
 } catch (e) {
-  info.textContent = 'load error: ' + String(e)
+  if (!inspect) info.textContent = 'load error: ' + String(e)
 }
 
 renderer.setAnimationLoop(() => {
+  if (loopOverride) {
+    loopOverride()
+    return
+  }
   const dt = clock.getDelta()
   mixer?.update(dt)
   mixerHook?.(dt)
