@@ -143,9 +143,9 @@ function spriteMaterial(file: string): THREE.SpriteMaterial {
 }
 
 // size: ضلع المربع في العالم. bottom: نسبة الفراغ تحت العنصر داخل الصورة (لتلامس الأرض)
-function sprite(file: string, size: number, bottom = 0): THREE.Sprite {
+function sprite(file: string, size: number, bottom = 0, sizeY = size): THREE.Sprite {
   const s = new THREE.Sprite(spriteMaterial(file))
-  s.scale.set(size, size, 1)
+  s.scale.set(size, sizeY, 1)
   s.center.set(0.5, bottom)
   return s
 }
@@ -157,11 +157,15 @@ function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   } else if (kind === 'cart') {
     g.add(sprite('cairo-cart.png', 2.37, 0.078))
   } else {
-    // مؤقت لحين وصول صورة المظلة (أمر 003)
-    g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, -1, 1.7, 0))
-    g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, 1, 1.7, 0))
-    g.add(part(box, 0x1f7f86, 2.2, 2.3, 0.3, 0, 2.25, 0))
+    // المظلة مستطيلة في الصورة، فنمططها رأسيًا ليتسع الانزلاق تحتها (الفتحة حوالي 0.9)
+    g.add(sprite('cairo-awning.png', 2.2, 0.008, 3.1))
   }
+  return g
+}
+
+function buildProp(file: string): THREE.Object3D {
+  const g = new THREE.Group()
+  g.add(sprite(file, file === 'cairo-palm.png' ? 2.6 : 2.4, 0.008))
   return g
 }
 
@@ -193,6 +197,7 @@ export class Game {
   private coinsList: Coin[] = []
   private questionIcons: QuestionIcon[] = []
   private scenery: THREE.Object3D[] = []
+  private props: THREE.Object3D[] = []
   private dashes: THREE.Object3D[] = []
 
   private phase: Phase = 'ready'
@@ -326,6 +331,16 @@ export class Game {
         const d = part(box, 0x8d6c4c, 0.14, 0.04, 2.4, x, 0.02, -i * 7)
         this.scene.add(d)
         this.dashes.push(d)
+      }
+    }
+    // نخل وطاولات أواني على الرصيفين
+    for (let i = 0; i < 9; i++) {
+      for (const side of [-1, 1]) {
+        const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'cairo-jars-stall.png' : 'cairo-palm.png'
+        const prop = buildProp(file)
+        prop.position.set(side * 4.7, 0.1, -i * 14 + 4)
+        this.scene.add(prop)
+        this.props.push(prop)
       }
     }
     const palette = [0xd9b98a, 0xc99a64, 0xe3c79a, 0xb98558]
@@ -553,6 +568,10 @@ export class Game {
     for (const s of this.scenery) {
       s.position.z += dz
       if (s.position.z > DESPAWN_Z + 10) s.position.z -= 14 * 9
+    }
+    for (const p of this.props) {
+      p.position.z += dz
+      if (p.position.z > DESPAWN_Z + 6) p.position.z -= 9 * 14
     }
     for (const d of this.dashes) {
       d.position.z += dz
