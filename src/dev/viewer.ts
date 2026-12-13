@@ -72,7 +72,7 @@ try {
     // الشخصية الملوّنة كما ستظهر في اللعبة: /viewer.html?char=ali&play=run|idle
     const c = await loadMixamoCharacter({
       model: `/assets/models/${charName}/${charName}.fbx`,
-      animations: { run: `/assets/models/${charName}/run.fbx`, idle: `/assets/models/${charName}/idle.fbx` },
+      animations: { run: '/assets/models/anims/run.fbx', idle: '/assets/models/anims/idle.fbx' },
       frontImage: `/assets/models/${charName}/front.png`,
       backImage: `/assets/models/${charName}/back.png`,
       height: 2,

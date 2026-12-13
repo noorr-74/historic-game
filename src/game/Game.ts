@@ -268,6 +268,8 @@ export class Game {
   // موديل محمد علي الحقيقي (FBX من Mixamo، ملوّن من التصميم المعتمد). إلى أن يكتمل تحميله
   // يبقى المجسم المبني بالكود ظاهرًا، وبعده نخفيه ونمرّر حركته (الموضع والاتجاه) للموديل
   private aliModel: MixamoCharacter | null = null
+  // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
+  private playerModel: MixamoCharacter | null = null
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -340,7 +342,7 @@ export class Game {
     const base = import.meta.env.BASE_URL
     loadMixamoCharacter({
       model: `${base}assets/models/ali/ali.fbx`,
-      animations: { run: `${base}assets/models/ali/run.fbx`, idle: `${base}assets/models/ali/idle.fbx` },
+      animations: { run: `${base}assets/models/anims/run.fbx`, idle: `${base}assets/models/anims/idle.fbx` },
       frontImage: `${base}assets/models/ali/front.png`,
       backImage: `${base}assets/models/ali/back.png`,
       height: 2.3,
@@ -352,6 +354,20 @@ export class Game {
         m.play('idle', 0)
       })
       .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
+    loadMixamoCharacter({
+      model: `${base}assets/models/teacher/teacher.fbx`,
+      animations: { run: `${base}assets/models/anims/run.fbx`, idle: `${base}assets/models/anims/idle.fbx` },
+      frontImage: `${base}assets/models/teacher/front.png`,
+      backImage: `${base}assets/models/teacher/back.png`,
+      height: 2.15,
+    })
+      .then((m) => {
+        this.playerModel = m
+        this.scene.add(m.root)
+        this.player.body.visible = false
+        m.play('idle', 0)
+      })
+      .catch((e) => console.warn('teacher model failed, keeping the placeholder', e))
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1.3, 24, 18),
@@ -728,6 +744,7 @@ export class Game {
     this.movePlayer(dt)
     this.moveWorld(speed, dt)
     this.animatePlayer(dt)
+    this.syncPlayerModel(dt, speed)
     this.updateAli(dt)
     this.updateCamera(dt)
     this.emit(false)
@@ -815,6 +832,32 @@ export class Game {
     r.armL.rotation.x = -s * amp
     r.armR.rotation.x = s * amp
     r.body.position.y = Math.abs(s) * 0.06
+  }
+
+  // ينقل وضع المدرس (موضع، ميل السقوط أو الانزلاق، الرفع في لقطة الإمساك) إلى الموديل ويختار حركته
+  private syncPlayerModel(dt: number, speed: number): void {
+    const m = this.playerModel
+    if (!m) return
+    const p = this.player
+    m.root.visible = p.root.visible
+    m.root.position.set(p.root.position.x, p.root.position.y + p.body.position.y, p.root.position.z)
+    m.root.rotation.x = p.body.rotation.x
+    const airborne = this.y > 0.02 && (this.phase === 'running' || this.phase === 'countdown')
+    const flailing = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.5 && this.stumbleT < CATCH_RELEASE_AT
+    if (airborne) {
+      // قفزة: نثبّت الجري عند خطوة واسعة
+      m.play('run', 0.05)
+      m.actions.run.timeScale = 0
+    } else if (flailing) {
+      m.play('run')
+      m.actions.run.timeScale = 1.4
+    } else if (this.phase === 'running' && this.slideT <= 0) {
+      m.play('run')
+      m.actions.run.timeScale = Math.max(0.7, speed / 16)
+    } else {
+      m.play('idle')
+    }
+    m.update(dt)
   }
 
   // يمرّر موضع واتجاه محمد علي (المحسوبين في updateAli/updateCatch) إلى الموديل ويختار حركته
