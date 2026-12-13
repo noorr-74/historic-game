@@ -323,8 +323,9 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
       const y0 = v[1]
       const flat = opts.noLift?.includes(name) ?? false
       for (let k = 0; k < v.length; k += 3) {
-        v[k] -= x0
-        v[k + 2] -= z0
+        // تثبيت (وليس طرح): كل الإطارات تأخذ موضع أول إطار أفقيًا فلا يتقدم الجسم
+        v[k] = x0
+        v[k + 2] = z0
         // الارتفاع الذي تصنعه اللعبة نفسها (القفز) لا نضيفه مرتين: نُبقي الانخفاض فقط
         if (flat) v[k + 1] = y0 + Math.min(0, v[k + 1] - y0)
       }
