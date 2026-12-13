@@ -173,6 +173,79 @@ function bakeColors(geo: THREE.BufferGeometry, front: FigureImage, back: FigureI
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
 }
 
+/**
+ * Mixamo يربط أجزاء من الثوب الملاصقة للذراع (جناح المعطف) بعظام الذراع، فيُشدّ الثوب كله
+ * عند رفع الذراع. نسحب تأثير عظام كل ذراع عن أي رأس بعيد عن مقطعها (كتف-كوع-رسغ-يد)
+ * ونعيد توزيعه على الجذع، فيتحرك الكُم مع الذراع ويبقى جسم المعطف ثابتًا.
+ */
+function isolateArms(root: THREE.Object3D, mesh: THREE.SkinnedMesh): void {
+  root.updateMatrixWorld(true)
+  const bones = mesh.skeleton.bones
+  const geo = mesh.geometry
+  const skinIndex = geo.attributes.skinIndex
+  const skinWeight = geo.attributes.skinWeight
+  const position = geo.attributes.position
+  if (!skinIndex || !skinWeight) return
+  const worldPos = (name: string): THREE.Vector3 | null => {
+    const o = root.getObjectByName(`mixamorig${name}`)
+    return o ? o.getWorldPosition(new THREE.Vector3()) : null
+  }
+  const spine = Math.max(0, bones.findIndex((b) => b.name === 'mixamorigSpine2'))
+  const v = new THREE.Vector3()
+  const closest = new THREE.Vector3()
+  const line = new THREE.Line3()
+
+  for (const side of ['Left', 'Right']) {
+    const sh = worldPos(`${side}Arm`)
+    const el = worldPos(`${side}ForeArm`)
+    const wr = worldPos(`${side}Hand`)
+    if (!sh || !el || !wr) continue
+    const tip = wr.clone().add(wr.clone().sub(el).normalize().multiplyScalar(0.2))
+    const segments: Array<[THREE.Vector3, THREE.Vector3, number]> = [
+      [sh, el, 0.19],
+      [el, wr, 0.15],
+      [wr, tip, 0.14],
+    ]
+    const armBones = new Set<number>()
+    bones.forEach((b, i) => {
+      const n = b.name.replace('mixamorig', '')
+      if (n === `${side}Arm` || n === `${side}ForeArm` || n.startsWith(`${side}Hand`)) armBones.add(i)
+    })
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i)
+      mesh.localToWorld(v)
+      let near = Infinity
+      for (const [a, b, r] of segments) {
+        line.set(a, b)
+        line.closestPointToPoint(v, true, closest)
+        near = Math.min(near, closest.distanceTo(v) / r)
+      }
+      if (near <= 1) continue
+      let kept = 0
+      const w = [0, 0, 0, 0]
+      const idx = [0, 0, 0, 0]
+      for (let k = 0; k < 4; k++) {
+        idx[k] = skinIndex.getComponent(i, k)
+        w[k] = skinWeight.getComponent(i, k)
+        if (armBones.has(idx[k])) w[k] = 0
+        kept += w[k]
+      }
+      if (kept < 1e-5) {
+        idx[0] = spine
+        w[0] = 1
+        kept = 1
+        w[1] = w[2] = w[3] = 0
+      }
+      for (let k = 0; k < 4; k++) {
+        skinIndex.setComponent(i, k, idx[k])
+        skinWeight.setComponent(i, k, w[k] / kept)
+      }
+    }
+  }
+  skinIndex.needsUpdate = true
+  skinWeight.needsUpdate = true
+}
+
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
   const loader = new FBXLoader()
   const [fbx, front, back] = await Promise.all([
@@ -186,6 +259,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     if ((o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o as THREE.SkinnedMesh)
   })
   for (const m of meshes) {
+    isolateArms(fbx, m)
     bakeColors(m.geometry, front, back)
     m.material = new THREE.MeshLambertMaterial({ vertexColors: true })
     m.frustumCulled = false
