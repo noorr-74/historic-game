@@ -18,6 +18,8 @@ const params = info.named_endpoints['/' + endpoint].parameters
 log('params:', params.map((p) => `${p.parameter_name}=${JSON.stringify(p.parameter_default)}`).join(', ').slice(0, 600))
 
 const images = Object.fromEntries(pairs.map((p) => p.split('=')))
+// تعديل معاملات من البيئة: HY_SET=octree_resolution=384,steps=20
+const overrides = Object.fromEntries((process.env.HY_SET ?? '').split(',').filter(Boolean).map((kv) => kv.split('=')))
 
 async function upload(path) {
   const form = new FormData()
@@ -38,6 +40,9 @@ for (const id of dep.inputs) {
     const remote = await upload(images[p.parameter_name])
     log('uploaded', p.parameter_name, '->', remote)
     data.push({ path: remote, meta: { _type: 'gradio.FileData' }, orig_name: basename(images[p.parameter_name]), mime_type: 'image/png' })
+  } else if (overrides[p.parameter_name] !== undefined) {
+    const v = overrides[p.parameter_name]
+    data.push(typeof p.parameter_default === 'number' ? Number(v) : v)
   } else if (p.parameter_name === 'randomize_seed') {
     data.push(false)
   } else {
