@@ -51,20 +51,19 @@ interface Obstacle {
 interface Coin {
   mesh: THREE.Object3D
   taken: boolean
+  spin: number
 }
 interface QuestionIcon {
   mesh: THREE.Object3D
   index: number
 }
 
-const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.2, barrier: 0.5, cart: 2.4 }
+const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
 // ارتفاع العائق الذي يجب القفز فوقه (cart/crate) أو ما يلزم الانزلاق تحته (barrier)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 3.4, cart: 2.4 }
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 3.4, cart: 2.0 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
-const cyl = new THREE.CylinderGeometry(1, 1, 1, 14)
 const sphere = new THREE.SphereGeometry(1, 16, 12)
-const coinGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.08, 20)
 const materials = new Map<number, THREE.MeshLambertMaterial>()
 
 function mat(color: number): THREE.MeshLambertMaterial {
@@ -121,42 +120,57 @@ function buildPlayer(): PlayerRig {
   return { root, body, legL: mkLeg(-0.2), legR: mkLeg(0.2), armL: mkArm(-0.5), armR: mkArm(0.5) }
 }
 
+// ---------- الصور (سبرايت) ----------
+const loader = new THREE.TextureLoader()
+const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
+
+function spriteMaterial(file: string): THREE.SpriteMaterial {
+  let m = spriteMaterials.get(file)
+  if (!m) {
+    const tex = loader.load(`/assets/cairo/${file}`)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 4
+    m = new THREE.SpriteMaterial({ map: tex, alphaTest: 0.35, transparent: false })
+    spriteMaterials.set(file, m)
+  }
+  return m
+}
+
+// size: ضلع المربع في العالم. bottom: نسبة الفراغ تحت العنصر داخل الصورة (لتلامس الأرض)
+function sprite(file: string, size: number, bottom = 0): THREE.Sprite {
+  const s = new THREE.Sprite(spriteMaterial(file))
+  s.scale.set(size, size, 1)
+  s.center.set(0.5, bottom)
+  return s
+}
+
 function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   const g = new THREE.Group()
   if (kind === 'crate') {
-    g.add(part(box, 0x9a6a3a, 1.6, 0.9, 1.2, 0, 0.45, 0))
-    g.add(part(box, 0x7a5028, 1.64, 0.12, 1.24, 0, 0.84, 0))
-  } else if (kind === 'barrier') {
+    g.add(sprite('cairo-crate.png', 1.35, 0.082))
+  } else if (kind === 'cart') {
+    g.add(sprite('cairo-cart.png', 2.37, 0.078))
+  } else {
+    // مؤقت لحين وصول صورة المظلة (أمر 003)
     g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, -1, 1.7, 0))
     g.add(part(box, 0x6b4a2b, 0.18, 3.4, 0.18, 1, 1.7, 0))
     g.add(part(box, 0x1f7f86, 2.2, 2.3, 0.3, 0, 2.25, 0))
-  } else {
-    g.add(part(box, 0x8a5a30, 1.9, 1.3, 2.2, 0, 0.85, 0))
-    for (const z of [-0.8, 0.8]) {
-      g.add(part(cyl, 0x3d2a18, 0.6, 0.12, 0.6, 1, 0.6, z).rotateZ(Math.PI / 2))
-      g.add(part(cyl, 0x3d2a18, 0.6, 0.12, 0.6, -1, 0.6, z).rotateZ(Math.PI / 2))
-    }
-    g.add(part(cyl, 0x9a6a3a, 0.45, 0.9, 0.45, -0.4, 1.95, -0.3))
-    g.add(part(cyl, 0x9a6a3a, 0.45, 0.9, 0.45, 0.4, 1.95, 0.4))
   }
   return g
 }
 
 function buildCoin(): THREE.Object3D {
-  const m = new THREE.Mesh(coinGeo, mat(0xf2b429))
-  m.rotation.x = Math.PI / 2
   const g = new THREE.Group()
-  g.add(m)
+  g.add(sprite('coin.png', 0.95))
   return g
 }
 
 function buildQuestionIcon(): THREE.Object3D {
   const g = new THREE.Group()
-  g.add(part(box, 0xf6e7bd, 1.3, 0.12, 1.0, 0, 0, 0))
-  g.add(part(sphere, 0xffd34d, 0.35, 0.35, 0.35, 0, 0.5, 0))
-  const glow = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.25 }))
-  glow.scale.set(1, 1, 1)
+  const glow = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.3, depthWrite: false }))
+  glow.scale.set(1.1, 1.1, 1.1)
   g.add(glow)
+  g.add(sprite('question-book.png', 1.7))
   return g
 }
 
@@ -513,7 +527,7 @@ export class Game {
   private updateCamera(dt: number): void {
     const cx = this.camera.position.x
     this.camera.position.x = cx + (this.x * 0.45 - cx) * Math.min(1, dt * 6)
-    this.camera.lookAt(this.camera.position.x * 0.5, 1.6, -4)
+    this.camera.lookAt(this.camera.position.x * 0.5, 1.3, -6)
   }
 
   private moveWorld(speed: number, dt: number): void {
@@ -521,7 +535,9 @@ export class Game {
     for (const o of this.obstacles) o.mesh.position.z += dz
     for (const c of this.coinsList) {
       c.mesh.position.z += dz
-      c.mesh.rotation.y += dt * 4
+      // السبرايت لا يدور، فنحاكي دوران العملة بتضييق عرضها
+      c.spin += dt * 4
+      c.mesh.scale.x = 0.3 + 0.7 * Math.abs(Math.cos(c.spin))
     }
     for (const q of this.questionIcons) {
       q.mesh.position.z += dz
@@ -608,7 +624,7 @@ export class Game {
       const mesh = buildCoin()
       mesh.position.set(LANES[lane], 1.1, z - i * 2)
       this.scene.add(mesh)
-      this.coinsList.push({ mesh, taken: false })
+      this.coinsList.push({ mesh, taken: false, spin: Math.random() * Math.PI })
     }
   }
 
@@ -711,12 +727,12 @@ export class Game {
     this.renderer.domElement.style.height = '100%'
     const aspect = w / h
     // نريد عرضًا ظاهرًا ثابتًا تقريبًا عند اللاعب مهما كانت نسبة الشاشة
-    const halfWidth = 4.2
-    const dist = 11
+    const halfWidth = 3.6
+    const dist = 8.2
     const vfov = 2 * Math.atan(halfWidth / dist / Math.min(aspect, 0.7))
     this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(vfov), 50, 85)
     this.camera.aspect = aspect
-    this.camera.position.set(this.camera.position.x, 5.4, 11)
+    this.camera.position.set(this.camera.position.x, 4.3, 8.2)
     this.camera.updateProjectionMatrix()
   }
 
