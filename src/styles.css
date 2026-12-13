@@ -33,6 +33,19 @@ body {
   border: 1px solid #f6e7bd88;
 }
 
+.effects {
+  position: absolute; top: 52px; left: 12px; display: flex; gap: 8px; pointer-events: none;
+}
+.effects span {
+  background: #7a1f3d; color: #fff; font-weight: 800; padding: 4px 10px; border-radius: 999px;
+}
+.reward-toast {
+  position: absolute; top: 24%; left: 50%; transform: translateX(-50%);
+  background: #7a1f3d; color: #fff; font-size: 24px; font-weight: 900;
+  padding: 10px 24px; border-radius: 16px; border: 2px solid #f6e7bd;
+  box-shadow: 0 6px 20px #0008; pointer-events: none; white-space: nowrap;
+}
+
 .countdown {
   position: absolute; inset: 0; display: grid; place-items: center;
   font-size: 140px; font-weight: 900; color: #fff;

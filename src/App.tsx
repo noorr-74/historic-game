@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Game, MAX_LIVES, WORLD_SECONDS, type Hud } from './game/Game'
+import { Game, MAX_LIVES, WORLD_SECONDS, type Hud, type RewardKind } from './game/Game'
+
+const REWARD_TEXT: Record<RewardKind, string> = {
+  double: 'دبل السكور ١٠ ثوانٍ!',
+  life: 'محاولة إضافية!',
+  shield: 'درع حماية!',
+}
 
 interface Question {
   text: string
@@ -18,7 +24,9 @@ const ANSWER_SECONDS = 30
 
 const ar = (n: number): string => n.toLocaleString('ar-EG')
 
-const INITIAL_HUD: Hud = { phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3 }
+const INITIAL_HUD: Hud = {
+  phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null)
@@ -26,12 +34,19 @@ export default function App() {
   const [hud, setHud] = useState<Hud>(INITIAL_HUD)
   const [question, setQuestion] = useState<Question | null>(null)
   const [secondsLeft, setSecondsLeft] = useState(ANSWER_SECONDS)
+  const [reward, setReward] = useState<RewardKind | null>(null)
+  const rewardTimer = useRef<number>(0)
 
   useEffect(() => {
     const mount = mountRef.current
     if (!mount) return
     const game = new Game(mount, {
       onHud: setHud,
+      onReward: (kind) => {
+        setReward(kind)
+        window.clearTimeout(rewardTimer.current)
+        rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
+      },
       onQuestion: (i) => {
         setQuestion(SAMPLE_QUESTIONS[i % SAMPLE_QUESTIONS.length])
         setSecondsLeft(ANSWER_SECONDS)
@@ -74,6 +89,15 @@ export default function App() {
           <div className="hud-time">{ar(WORLD_SECONDS - hud.worldTime)} ث</div>
         </div>
       )}
+
+      {playing && (hud.doubleLeft > 0 || hud.shieldLeft > 0) && (
+        <div className="effects">
+          {hud.doubleLeft > 0 && <span>×٢ {ar(hud.doubleLeft)}</span>}
+          {hud.shieldLeft > 0 && <span>🛡 {ar(hud.shieldLeft)}</span>}
+        </div>
+      )}
+
+      {reward && <div className="reward-toast">{REWARD_TEXT[reward]}</div>}
 
       {hud.phase === 'countdown' && <div className="countdown">{ar(hud.countdown)}</div>}
 

@@ -2,6 +2,8 @@ import * as THREE from 'three'
 
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'over' | 'complete'
 
+export type RewardKind = 'double' | 'life' | 'shield'
+
 export interface Hud {
   phase: Phase
   lives: number
@@ -9,12 +11,18 @@ export interface Hud {
   coins: number
   worldTime: number
   countdown: number
+  doubleLeft: number
+  shieldLeft: number
 }
 
 export interface GameCallbacks {
   onHud(hud: Hud): void
   onQuestion(index: number): void
+  onReward(kind: RewardKind): void
 }
+
+export const DOUBLE_SECONDS = 10
+export const SHIELD_SECONDS = 8
 
 export const WORLD_SECONDS = 60
 export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
@@ -184,6 +192,9 @@ export class Game {
   private vy = 0
   private slideT = 0
   private invuln = 0
+  private doubleT = 0
+  private shieldT = 0
+  private shieldMesh: THREE.Mesh
   private stumbleT = 0
   private speedFactor = 1
   private runPhase = 0
@@ -207,6 +218,14 @@ export class Game {
 
     this.buildWorld()
     this.scene.add(this.player.root)
+    // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
+    this.shieldMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1.3, 24, 18),
+      new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.28, depthWrite: false }),
+    )
+    this.shieldMesh.position.y = 1.05
+    this.shieldMesh.visible = false
+    this.player.root.add(this.shieldMesh)
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(container)
@@ -247,6 +266,7 @@ export class Game {
     if (this.phase !== 'question') return
     if (correct) {
       this.score += 100
+      this.giveReward()
     } else {
       this.lives -= 1
     }
@@ -257,6 +277,21 @@ export class Game {
       this.speedFactor = 0.6
     }
     this.emit(true)
+  }
+
+  // سحب عشوائي بالتساوي؛ تُستبعد المحاولة الإضافية إذا كان الرصيد كاملًا
+  private giveReward(): void {
+    const pool: RewardKind[] = this.lives < MAX_LIVES ? ['double', 'life', 'shield'] : ['double', 'shield']
+    const kind = pool[Math.floor(Math.random() * pool.length)]
+    if (kind === 'double') this.doubleT = DOUBLE_SECONDS
+    else if (kind === 'life') this.lives = Math.min(MAX_LIVES, this.lives + 1)
+    else this.shieldT = SHIELD_SECONDS
+    this.cb.onReward(kind)
+  }
+
+  // النقاط المكتسبة تتضاعف أثناء مكافأة الدبل
+  private addScore(points: number): void {
+    this.score += this.doubleT > 0 ? points * 2 : points
   }
 
   // ---------- العالم ----------
@@ -309,6 +344,8 @@ export class Game {
     this.vy = 0
     this.slideT = 0
     this.invuln = 0
+    this.doubleT = 0
+    this.shieldT = 0
     this.stumbleT = 0
     this.speedFactor = 0.5
     this.player.root.visible = true
@@ -402,7 +439,9 @@ export class Game {
 
     if (moving) {
       this.worldTime += dt
-      this.score += 10 * dt
+      this.addScore(10 * dt)
+      if (this.doubleT > 0) this.doubleT = Math.max(0, this.doubleT - dt)
+      if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt)
       this.runPhase += dt * (6 + speed * 0.45)
       this.spawn(speed, dt)
       this.collide()
@@ -434,6 +473,8 @@ export class Game {
     this.player.root.position.x = this.x
     this.player.root.position.y = this.y
     this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
+    // الدرع يومض في آخر ثانيتين
+    this.shieldMesh.visible = this.shieldT > 2 || (this.shieldT > 0 && Math.floor(this.shieldT * 8) % 2 === 0)
   }
 
   private animatePlayer(dt: number): void {
@@ -626,6 +667,13 @@ export class Game {
       if (Math.abs(p.x - this.x) > 1.0 || Math.abs(p.z) > o.depth / 2 + 0.3) continue
       const hit =
         o.kind === 'barrier' ? this.slideT <= 0 : this.y < OBSTACLE_HEIGHT[o.kind]
+      if (hit && this.shieldT > 0) {
+        // الدرع يمتص اصطدامًا واحدًا ثم يختفي
+        this.shieldT = 0
+        this.invuln = 0.6
+        this.emit(true)
+        return
+      }
       if (hit) {
         this.lives -= 1
         this.phase = 'stumble'
@@ -646,6 +694,8 @@ export class Game {
       coins: this.coinCount,
       worldTime: Math.min(WORLD_SECONDS, Math.floor(this.worldTime)),
       countdown: this.countdown,
+      doubleLeft: Math.ceil(this.doubleT),
+      shieldLeft: Math.ceil(this.shieldT),
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return
