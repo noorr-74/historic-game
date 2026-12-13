@@ -126,7 +126,7 @@ export default function App() {
       {hud.phase === 'countdown' && <div className="countdown">{ar(hud.countdown)}</div>}
 
       {hud.phase === 'ready' && (
-        <div className="overlay">
+        <div className="overlay ready">
           <h1>لعبة التاريخ</h1>
           <p>نموذج تجريبي لآلية الجري</p>
           <button onClick={() => gameRef.current?.start()}>ابدأ</button>

@@ -53,7 +53,8 @@ body {
 }
 
 .countdown {
-  position: absolute; inset: 0; display: grid; place-items: center;
+  /* الرقم في الأعلى كي لا يغطي وجه المدرس في لقطة المقدمة */
+  position: absolute; inset: 0; display: grid; place-items: start center; padding-top: 14%;
   font-size: 140px; font-weight: 900; color: #fff;
   text-shadow: 0 4px 16px #000a; pointer-events: none;
 }
@@ -62,6 +63,11 @@ body {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 12px;
   background: #000a; color: #fff; padding: 24px; text-align: center;
+}
+/* شاشة البداية: العنوان والزر في الأسفل ليبقى وجه المدرس ظاهرًا في الكادر */
+.overlay.ready {
+  justify-content: flex-end; padding-bottom: 12%;
+  background: linear-gradient(to bottom, #0000 35%, #000c 100%);
 }
 .overlay h1 { margin: 0; font-size: 34px; }
 .overlay p { margin: 0 0 8px; font-size: 18px; opacity: 0.9; }

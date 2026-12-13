@@ -330,7 +330,8 @@ export class Game {
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
   private playerAnim = ''
-  private lookBack = 0
+  private introTurn = Math.PI
+  private introW = 1
   private skyGroup = new THREE.Group()
   private skyMat!: THREE.ShaderMaterial
   private clouds: THREE.Sprite[] = []
@@ -782,6 +783,8 @@ export class Game {
     this.player.body.position.set(0, 0, 0)
     this.hang = 0
     this.playerAnim = ''
+    this.introTurn = Math.PI
+    this.introW = 1
     // محمد علي يقف خلف المدرس ويلوّح بقبضته قبل الانطلاق
     this.aliMode = 'intro'
     this.aliT = 0
@@ -1040,20 +1043,19 @@ export class Game {
     }
     if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
 
+    // الإحباط: رأس منكسر للأمام ورقبة وظهر مائلان وتأرجح بطيء، يتلاشى عند الإفلات
     const dejected = key === 'dejected'
     const now = performance.now() / 1000
-    // يلتفت براسه وجذعه ناحية الكاميرا وهو يجري (كما في الكادر المعتمد) فيبان وجهه؛ التفاتة أخف في
-    // القفز والانزلاق، وبلا التفات عند السقوط. الدوران يتأرجح بين 3/4 جانبي ونظرة كاملة للخلف.
-    const wantLook = key === 'run' || key === 'idle' ? 1 : key === 'jump' || key === 'slide' ? 0.45 : 0
-    this.lookBack += (wantLook - this.lookBack) * Math.min(1, dt * 4)
-    const yaw = this.lookBack * (0.7 + 0.55 * ((Math.sin(now * 1.1) + 1) / 2))
-    const turning = yaw > 0.02 && !dejected
-    m.pose('Head', dejected ? [0.4, Math.sin(now * 1.3) * 0.12, 0] : turning ? [0, -yaw, 0] : null)
-    m.pose('Neck', dejected ? [0.2, 0, 0] : turning ? [0, -yaw * 0.55, 0] : null)
-    m.pose('Spine1', dejected ? [0.25, 0, 0] : turning ? [0, -yaw * 0.25, 0] : null)
-    m.pose('Spine2', turning ? [0, -yaw * 0.18, 0] : null)
-    // الإحباط: رأس منكسر قليلًا وظهر مائل وتأرجح جانبي بطيء، يتلاشى عند الإفلات
+    m.pose('Head', dejected ? [0.65, Math.sin(now * 1.3) * 0.12, 0] : null)
+    m.pose('Neck', dejected ? [0.3, 0, 0] : null)
+    m.pose('Spine1', dejected ? [0.25, 0, 0] : null)
+    m.pose('Spine2', null)
     m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
+
+    // المقدمة: يقف المدرس ووجهه للكاميرا (دوران كامل حول Y)، وعند الانطلاق يلف ويجري
+    const facing = this.phase === 'ready' || this.phase === 'countdown'
+    this.introTurn += ((facing ? Math.PI : 0) - this.introTurn) * Math.min(1, dt * 9)
+    m.root.rotation.y = this.introTurn
     m.update(dt)
   }
 
@@ -1177,6 +1179,8 @@ export class Game {
   }
 
   private camX = 0
+  private camIntroPos = new THREE.Vector3(0.25, 2.05, 3.1)
+  private camIntroLook = new THREE.Vector3(0, 1.85, 0)
   private camBase = new THREE.Vector3()
   private camLook = new THREE.Vector3()
   private camOrbit = new THREE.Vector3()
@@ -1186,6 +1190,13 @@ export class Game {
     this.camX += (this.x * 0.45 - this.camX) * Math.min(1, dt * 6)
     this.camBase.set(this.camX, CAM_HEIGHT, CAM_DIST)
     this.camLook.set(this.camX * 0.5, CAM_LOOK_Y, CAM_LOOK_Z)
+    // لقطة افتتاحية قريبة على وجه المدرس أثناء الاستعداد والعد، ثم تعود الكاميرا لوضع الجري بسلاسة
+    const intro = this.phase === 'ready' || this.phase === 'countdown'
+    this.introW += ((intro ? 1 : 0) - this.introW) * Math.min(1, dt * 3.2)
+    if (this.introW > 0.003) {
+      this.camBase.lerp(this.camIntroPos, this.introW)
+      this.camLook.lerp(this.camIntroLook, this.introW)
+    }
     if (this.phase === 'stumble' && this.catching) {
       // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
       const t = this.stumbleT
