@@ -1,0 +1,12 @@
+﻿{
+  "name": "tools-3d",
+  "private": true,
+  "type": "module",
+  "description": "Offline pipeline for character models (not part of the game build)",
+  "dependencies": {
+    "@gltf-transform/core": "^4.0.0",
+    "@gltf-transform/functions": "^4.0.0",
+    "meshoptimizer": "^0.22.0",
+    "pngjs": "^7.0.0"
+  }
+}
