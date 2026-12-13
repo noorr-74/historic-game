@@ -435,15 +435,11 @@ export class Game {
 
   answerQuestion(correct: boolean): void {
     if (this.phase !== 'question') return
+    // الإجابة الصحيحة: 100 نقطة ومكافأة. الإجابة الخاطئة أو انتهاء المهلة لا تخصم محاولة
+    // (قرار المستخدم 13 ديسمبر)؛ فقط لا نقاط ولا مكافأة، ويكمل الجري.
     if (correct) {
       this.score += 100
       this.giveReward()
-    } else {
-      this.lives -= 1
-    }
-    if (this.lives <= 0) {
-      this.startStumble()
-      return
     }
     this.phase = 'running'
     this.speedFactor = 0.6
