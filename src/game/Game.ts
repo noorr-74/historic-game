@@ -919,18 +919,23 @@ export class Game {
     if (this.aliMode === 'intro') {
       // واقف يعاتب المدرس بحركة Mixamo جاهزة (قبضتان وإيماءات غاضبة)
       m.play('angry')
-      m.pose('RightArm', null)
+      // الحركة الأصلية تضم يديه أمام بطنه داخل المعطف؛ ندوّر الذراعين قليلًا للأمام
+      // والخارج فتظهر اليدان خارج المعطف أثناء الإيماءة
+      m.pose('RightArm', [-0.9, 0.3, -0.3])
+      m.pose('LeftArm', [-1.2, 0.3, 0])
       m.pose('Spine1', null)
       m.pose('Head', null)
     } else if (holding) {
       // يمسك المدرس من ياقته ويهزّه
       m.play('idle')
       m.pose('RightArm', [-2.25, -1.75 + Math.sin(now * 15) * 0.12, 2.5])
+      m.pose('LeftArm', null)
       m.pose('Spine1', null)
       m.pose('Head', null)
     } else {
       m.play('run')
       m.pose('RightArm', null)
+      m.pose('LeftArm', null)
       m.pose('Spine1', null)
       m.pose('Head', null)
     }
