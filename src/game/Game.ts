@@ -871,16 +871,23 @@ export class Game {
     const now = performance.now() / 1000
     const holding = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.45 && this.stumbleT < CATCH_RELEASE_AT
     if (this.aliMode === 'intro') {
-      // واقف يهزّ قبضته المرفوعة غاضبًا
+      // واقف يشير بذراعه ناحية المدرس كأنه يعاتبه، وتهتز إشارته بسرعة
       m.play('idle')
-      m.pose('RightArm', [-3, 2 + Math.sin(now * 14) * 0.25, 0.5])
+      m.pose('RightArm', [-0.4, 0.8 + Math.sin(now * 12) * 0.18, 0.2])
+      // يميل للأمام ناحية المدرس ويهزّ رأسه يمينًا وشمالًا
+      m.pose('Spine1', [0.22, 0, 0])
+      m.pose('Head', [0, Math.sin(now * 3) * 0.4, 0])
     } else if (holding) {
       // يمسك المدرس من ياقته ويهزّه
       m.play('idle')
       m.pose('RightArm', [-2.25, -1.75 + Math.sin(now * 15) * 0.12, 2.5])
+      m.pose('Spine1', null)
+      m.pose('Head', null)
     } else {
       m.play('run')
       m.pose('RightArm', null)
+      m.pose('Spine1', null)
+      m.pose('Head', null)
     }
     m.update(dt)
   }
