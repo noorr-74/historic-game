@@ -33,6 +33,8 @@ const SPAWN_Z = -110
 const DESPAWN_Z = 14
 const ROW_GAP = 13
 const BASE_SPEED = 15
+// السرعة ترتفع تدريجيًا خلال الدقيقة: 15 في البداية إلى 15 × 1.45 ≈ 21.8 عند نهايتها
+const SPEED_RAMP = 0.45
 const INVULN_SECONDS = 2
 const STUMBLE_SECONDS = 0.8
 const JUMP_VELOCITY = 9.5
@@ -40,6 +42,10 @@ const GRAVITY = 28
 const SLIDE_SECONDS = 0.8
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
+
+function worldSpeed(worldTime: number): number {
+  return BASE_SPEED * (1 + SPEED_RAMP * Math.min(1, worldTime / WORLD_SECONDS))
+}
 
 type ObstacleKind = 'crate' | 'barrier' | 'cart'
 
@@ -434,7 +440,7 @@ export class Game {
 
     const moving = this.phase === 'running'
     if (moving) this.speedFactor = Math.min(1, this.speedFactor + dt / 3.5)
-    const speed = moving ? BASE_SPEED * this.speedFactor : 0
+    const speed = moving ? worldSpeed(this.worldTime) * this.speedFactor : 0
 
     if (this.phase === 'stumble') {
       this.stumbleT += dt
@@ -574,7 +580,7 @@ export class Game {
       let factor = this.speedFactor
       for (let t = this.worldTime; t < target; t += 0.1) {
         factor = Math.min(1, factor + 0.1 / 3.5)
-        dist += BASE_SPEED * factor * 0.1
+        dist += worldSpeed(t) * factor * 0.1
       }
       if (dist <= Math.abs(SPAWN_Z)) {
         this.spawnQuestion(this.nextQuestion, -dist)
@@ -727,12 +733,12 @@ export class Game {
     this.renderer.domElement.style.height = '100%'
     const aspect = w / h
     // نريد عرضًا ظاهرًا ثابتًا تقريبًا عند اللاعب مهما كانت نسبة الشاشة
-    const halfWidth = 3.6
-    const dist = 8.2
+    const halfWidth = 3.8
+    const dist = 9.6
     const vfov = 2 * Math.atan(halfWidth / dist / Math.min(aspect, 0.7))
     this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(vfov), 50, 85)
     this.camera.aspect = aspect
-    this.camera.position.set(this.camera.position.x, 4.3, 8.2)
+    this.camera.position.set(this.camera.position.x, 4.8, 9.6)
     this.camera.updateProjectionMatrix()
   }
 
