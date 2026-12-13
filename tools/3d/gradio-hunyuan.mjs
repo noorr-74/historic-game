@@ -6,11 +6,12 @@ import { randomBytes } from 'node:crypto'
 
 const [base, endpoint, outDir, ...pairs] = process.argv.slice(2)
 const session = randomBytes(6).toString('hex')
+const H = process.env.HF_TOKEN ? { Authorization: `Bearer ${process.env.HF_TOKEN}` } : {}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a)
 
-const config = await (await fetch(`${base}/config`)).json()
+const config = await (await fetch(`${base}/config`, { headers: H })).json()
 const prefix = config.api_prefix ?? ''
-const info = await (await fetch(`${base}${prefix}/info`).then((r) => (r.ok ? r : fetch(`${base}/info`)))).json()
+const info = await (await fetch(`${base}${prefix}/info`, { headers: H }).then((r) => (r.ok ? r : fetch(`${base}/info`, { headers: H })))).json()
 log('api prefix:', JSON.stringify(prefix), 'endpoint:', endpoint)
 const dep = config.dependencies.find((x) => x.api_name === endpoint)
 if (!dep) throw new Error('endpoint not found: ' + endpoint)
@@ -24,7 +25,7 @@ const overrides = Object.fromEntries((process.env.HY_SET ?? '').split(',').filte
 async function upload(path) {
   const form = new FormData()
   form.append('files', new Blob([readFileSync(path)], { type: 'image/png' }), basename(path))
-  const r = await fetch(`${base}${prefix}/upload`, { method: 'POST', body: form })
+  const r = await fetch(`${base}${prefix}/upload`, { method: 'POST', body: form, headers: H })
   if (!r.ok) throw new Error('upload failed ' + r.status)
   return (await r.json())[0]
 }
@@ -53,12 +54,12 @@ log('inputs:', dep.inputs.length, 'data:', data.length)
 
 const j = await fetch(`${base}${prefix}/queue/join`, {
   method: 'POST',
-  headers: { 'content-type': 'application/json' },
+  headers: { 'content-type': 'application/json', ...H },
   body: JSON.stringify({ data, fn_index: dep.id, session_hash: session, event_data: null, trigger_id: null }),
 })
 if (!j.ok) throw new Error(`join failed ${j.status}: ${(await j.text()).slice(0, 400)}`)
 const eventId = (await j.json()).event_id
-const res = await fetch(`${base}${prefix}/queue/data?session_hash=${session}`)
+const res = await fetch(`${base}${prefix}/queue/data?session_hash=${session}`, { headers: H })
 const reader = res.body.getReader()
 const dec = new TextDecoder()
 let buf = ''
@@ -93,7 +94,7 @@ const walk = async (v) => {
   if (v && typeof v === 'object') {
     if (v.path || v.url) {
       const url = v.url || `${base}${prefix}/file=${v.path}`
-      const r = await fetch(url)
+      const r = await fetch(url, { headers: H })
       if (!r.ok) { log('download failed', url, r.status); return }
       const bytes = Buffer.from(await r.arrayBuffer())
       const ext = (v.orig_name || v.path || '').split('.').pop() || 'bin'

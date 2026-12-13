@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
+import { loadMixamoCharacter, type MixamoCharacter } from './mixamoCharacter'
 
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'over' | 'complete'
 
@@ -264,6 +265,9 @@ export class Game {
   private aliMode: 'intro' | 'chase' | 'gone' | 'arrive' | 'grab' | 'leave' = 'intro'
   private aliT = 0
   private catchPhi = 0
+  // موديل محمد علي الحقيقي (FBX من Mixamo، ملوّن من التصميم المعتمد). إلى أن يكتمل تحميله
+  // يبقى المجسم المبني بالكود ظاهرًا، وبعده نخفيه ونمرّر حركته (الموضع والاتجاه) للموديل
+  private aliModel: MixamoCharacter | null = null
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -333,6 +337,21 @@ export class Game {
     this.buildWorld()
     this.scene.add(this.player.root)
     this.scene.add(this.ali.root)
+    const base = import.meta.env.BASE_URL
+    loadMixamoCharacter({
+      model: `${base}assets/models/ali/ali.fbx`,
+      animations: { run: `${base}assets/models/ali/run.fbx`, idle: `${base}assets/models/ali/idle.fbx` },
+      frontImage: `${base}assets/models/ali/front.png`,
+      backImage: `${base}assets/models/ali/back.png`,
+      height: 2.3,
+    })
+      .then((m) => {
+        this.aliModel = m
+        this.scene.add(m.root)
+        this.ali.body.visible = false
+        m.play('idle', 0)
+      })
+      .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1.3, 24, 18),
@@ -798,10 +817,36 @@ export class Game {
     r.body.position.y = Math.abs(s) * 0.06
   }
 
+  // يمرّر موضع واتجاه محمد علي (المحسوبين في updateAli/updateCatch) إلى الموديل ويختار حركته
+  private syncAliModel(dt: number): void {
+    const m = this.aliModel
+    if (!m) return
+    const a = this.ali
+    m.root.visible = a.root.visible
+    m.root.position.copy(a.root.position)
+    m.root.rotation.y = a.root.rotation.y
+    const now = performance.now() / 1000
+    const holding = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.45 && this.stumbleT < CATCH_RELEASE_AT
+    if (this.aliMode === 'intro') {
+      // واقف يهزّ قبضته المرفوعة غاضبًا
+      m.play('idle')
+      m.pose('RightArm', [-3, 2 + Math.sin(now * 14) * 0.25, 0.5])
+    } else if (holding) {
+      // يمسك المدرس من ياقته ويهزّه
+      m.play('idle')
+      m.pose('RightArm', [-2.25, -1.75 + Math.sin(now * 15) * 0.12, 2.5])
+    } else {
+      m.play('run')
+      m.pose('RightArm', null)
+    }
+    m.update(dt)
+  }
+
   private updateAli(dt: number): void {
     const a = this.ali
     this.aliT += dt
     const t = this.aliT
+    this.syncAliModel(dt)
     if (this.phase === 'stumble') {
       if (this.catching) this.updateCatch()
       return
@@ -839,7 +884,7 @@ export class Game {
     const px = this.x + 0.35
     if (t < 0.45) {
       const k = ease(t / 0.45)
-      a.root.position.set(px, 0, 12 - 11 * k)
+      a.root.position.set(px, 0, 12 - 11.3 * k)
       a.root.rotation.y = 0
       this.runPose(a, t * 20)
       a.head.rotation.y = 0
@@ -849,7 +894,7 @@ export class Game {
     } else if (t < CATCH_RELEASE_AT) {
       const g = ease((t - 0.45) / 0.3)
       const shake = Math.sin(t * 15) * 0.1 * g
-      a.root.position.set(px, 0, 1.0)
+      a.root.position.set(px, 0, 0.7)
       a.root.rotation.y = 0.15 * g
       a.body.position.y = 0
       a.legL.rotation.x = 0
