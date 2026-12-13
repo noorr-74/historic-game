@@ -65,6 +65,14 @@ const BASE_SPEED = 15
 // السرعة ترتفع تدريجيًا خلال الدقيقة: 15 في البداية إلى 15 × 1.45 ≈ 21.8 عند نهايتها
 const SPEED_RAMP = 0.45
 const INVULN_SECONDS = 2
+// كاميرا الجري: قريبة خلف المدرس ليبان كبيرًا وقريبًا من أسفل الشاشة مع بقاء المسارات الثلاثة ظاهرة.
+// CAM_HALF_WIDTH نصف العرض الظاهر عند مستوى اللاعب. ارفع CAM_LOOK_Y لينزل المدرس في الكادر.
+const CAM_DIST = 8.0
+const CAM_HEIGHT = 4.2
+const CAM_HALF_WIDTH = 2.9
+const CAM_LOOK_Y = 2.0
+const CAM_LOOK_Z = -7
+
 // مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
 const STUMBLE_SECONDS = 4.9
 // لحظة إفلات المدرس داخل لقطة الإمساك (قبلها يرفعه ويهزّه)
@@ -1024,8 +1032,8 @@ export class Game {
 
   private updateCamera(dt: number): void {
     this.camX += (this.x * 0.45 - this.camX) * Math.min(1, dt * 6)
-    this.camBase.set(this.camX, 4.8, 9.6)
-    this.camLook.set(this.camX * 0.5, 1.3, -6)
+    this.camBase.set(this.camX, CAM_HEIGHT, CAM_DIST)
+    this.camLook.set(this.camX * 0.5, CAM_LOOK_Y, CAM_LOOK_Z)
     if (this.phase === 'stumble' && this.catching) {
       // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
       const t = this.stumbleT
@@ -1276,12 +1284,10 @@ export class Game {
     this.renderer.domElement.style.height = '100%'
     const aspect = w / h
     // نريد عرضًا ظاهرًا ثابتًا تقريبًا عند اللاعب مهما كانت نسبة الشاشة
-    const halfWidth = 3.8
-    const dist = 9.6
-    const vfov = 2 * Math.atan(halfWidth / dist / Math.min(aspect, 0.7))
+    const vfov = 2 * Math.atan(CAM_HALF_WIDTH / CAM_DIST / Math.min(aspect, 0.7))
     this.camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(vfov), 50, 85)
     this.camera.aspect = aspect
-    this.camera.position.set(this.camera.position.x, 4.8, 9.6)
+    this.camera.position.set(this.camera.position.x, CAM_HEIGHT, CAM_DIST)
     this.camera.updateProjectionMatrix()
   }
 
