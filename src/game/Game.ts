@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { buildAli, buildTeacher, type Rig } from './characters'
 
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'over' | 'complete'
 
@@ -63,7 +64,13 @@ const BASE_SPEED = 15
 // السرعة ترتفع تدريجيًا خلال الدقيقة: 15 في البداية إلى 15 × 1.45 ≈ 21.8 عند نهايتها
 const SPEED_RAMP = 0.45
 const INVULN_SECONDS = 2
-const STUMBLE_SECONDS = 0.8
+// مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
+const STUMBLE_SECONDS = 2.9
+const clamp01 = (k: number): number => Math.max(0, Math.min(1, k))
+const ease = (k: number): number => {
+  const c = clamp01(k)
+  return c * c * (3 - 2 * c)
+}
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 28
 const SLIDE_SECONDS = 0.8
@@ -164,44 +171,6 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
   return m
 }
 
-interface PlayerRig {
-  root: THREE.Group
-  body: THREE.Group
-  legL: THREE.Group
-  legR: THREE.Group
-  armL: THREE.Group
-  armR: THREE.Group
-}
-
-// مجسم مبسط للمدرس (مؤقت لحين وجود الموديل النهائي)
-function buildPlayer(): PlayerRig {
-  const root = new THREE.Group()
-  const body = new THREE.Group()
-  root.add(body)
-  body.add(part(box, 0x1f2a52, 0.75, 0.8, 0.42, 0, 1.3, 0))
-  body.add(part(box, 0xeee3cf, 0.8, 0.35, 0.46, 0, 1.55, 0.01))
-  body.add(part(box, 0xa3262f, 0.82, 0.16, 0.5, 0, 0.88, 0))
-  body.add(part(sphere, 0xc98d63, 0.3, 0.32, 0.3, 0, 1.95, 0))
-  body.add(part(sphere, 0x1b1412, 0.32, 0.26, 0.32, 0, 2.07, 0.04))
-  const mkLeg = (x: number): THREE.Group => {
-    const g = new THREE.Group()
-    g.position.set(x, 0.85, 0)
-    g.add(part(box, 0x3a2f33, 0.3, 0.85, 0.32, 0, -0.42, 0))
-    g.add(part(box, 0x5b3a26, 0.32, 0.14, 0.44, 0, -0.82, 0.06))
-    body.add(g)
-    return g
-  }
-  const mkArm = (x: number): THREE.Group => {
-    const g = new THREE.Group()
-    g.position.set(x, 1.65, 0)
-    g.add(part(box, 0xeee3cf, 0.2, 0.7, 0.22, 0, -0.32, 0))
-    g.add(part(sphere, 0xc98d63, 0.12, 0.12, 0.12, 0, -0.72, 0))
-    body.add(g)
-    return g
-  }
-  return { root, body, legL: mkLeg(-0.2), legR: mkLeg(0.2), armL: mkArm(-0.5), armR: mkArm(0.5) }
-}
-
 // ---------- الصور (سبرايت) ----------
 const loader = new THREE.TextureLoader()
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
@@ -282,7 +251,13 @@ export class Game {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(70, 0.56, 0.1, 200)
-  private player = buildPlayer()
+  private player: Rig = buildTeacher()
+  private ali: Rig = buildAli()
+  // مراحل ظهور محمد علي: intro (يلوّح بقبضته قبل الانطلاق)، chase (يجري خلفنا ويتخلّف حتى يخرج من الكادر)،
+  // gone (خارج الكادر)، arrive/grab/leave (لقطة الإمساك)
+  private aliMode: 'intro' | 'chase' | 'gone' | 'arrive' | 'grab' | 'leave' = 'intro'
+  private aliT = 0
+  private catchPhi = 0
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -326,6 +301,7 @@ export class Game {
   private shieldT = 0
   private shieldMesh: THREE.Mesh
   private stumbleT = 0
+  private hang = 0
   private speedFactor = 1
   private runPhase = 0
 
@@ -348,6 +324,7 @@ export class Game {
 
     this.buildWorld()
     this.scene.add(this.player.root)
+    this.scene.add(this.ali.root)
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1.3, 24, 18),
@@ -511,10 +488,11 @@ export class Game {
     ground.scale.set(7.2, 0.2, 260)
     ground.position.set(0, -0.1, -90)
     this.scene.add(ground)
+    // الرصيف يمتد تحت واجهات المباني (x=±6.4) ليلتصق بها بلا فاصل
     for (const side of [-1, 1]) {
       const walk = new THREE.Mesh(box, this.sidewalkMat)
-      walk.scale.set(2.4, 0.35, 260)
-      walk.position.set(side * 4.8, 0.05, -90)
+      walk.scale.set(3.4, 0.35, 260)
+      walk.position.set(side * 5.3, 0.05, -90)
       this.scene.add(walk)
     }
     for (let i = 0; i < 20; i++) {
@@ -540,7 +518,7 @@ export class Game {
       for (const side of [-1, 1]) {
         const file = facades[(i * 2 + (side > 0 ? 1 : 0)) % facades.length]
         const plane = new THREE.Mesh(facadeGeometry, facadeMaterial(file))
-        plane.position.set(side * 6.4, FACADE_SIZE / 2, 6 - i * FACADE_SIZE)
+        plane.position.set(side * 6.4, FACADE_SIZE / 2 + 0.2, 6 - i * FACADE_SIZE)
         plane.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2
         this.scene.add(plane)
         this.scenery.push(plane)
@@ -584,6 +562,16 @@ export class Game {
     this.player.root.position.set(0, 0, 0)
     this.player.body.rotation.set(0, 0, 0)
     this.player.body.position.set(0, 0, 0)
+    this.hang = 0
+    // محمد علي يقف خلف المدرس ويلوّح بقبضته قبل الانطلاق
+    this.aliMode = 'intro'
+    this.aliT = 0
+    this.catchPhi = 0
+    this.ali.root.visible = true
+    this.ali.root.position.set(-1.4, 0, 2.6)
+    this.ali.root.rotation.set(0, -0.5, 0)
+    this.ali.body.rotation.set(0, 0, 0)
+    this.ali.body.position.set(0, 0, 0)
     this.emit(true)
   }
 
@@ -647,6 +635,11 @@ export class Game {
       if (this.countdownT >= 3) {
         this.phase = 'running'
         this.countdown = 0
+        // ينطلق المدرس فيجري محمد علي خلفه ويتخلّف حتى يخرج من الكادر
+        if (this.aliMode === 'intro') {
+          this.aliMode = 'chase'
+          this.aliT = 0
+        }
       }
     }
 
@@ -657,14 +650,18 @@ export class Game {
     if (this.phase === 'stumble') {
       this.stumbleT += dt
       if (this.stumbleT >= STUMBLE_SECONDS) {
+        // محمد علي يغادر الكادر ويعود المدرس للجري (أو تنتهي الجولة لو نفدت المحاولات)
+        this.aliMode = 'gone'
+        this.ali.root.visible = false
+        this.hang = 0
+        this.player.body.rotation.x = 0
+        this.player.body.position.y = 0
         if (this.lives <= 0) {
           this.phase = 'over'
         } else {
           this.phase = 'running'
           this.invuln = INVULN_SECONDS
           this.speedFactor = 0.5
-          this.player.body.rotation.x = 0
-          this.player.body.position.y = 0
         }
       }
     }
@@ -687,6 +684,7 @@ export class Game {
     this.movePlayer(dt)
     this.moveWorld(speed, dt)
     this.animatePlayer(dt)
+    this.updateAli(dt)
     this.updateCamera(dt)
     this.emit(false)
   }
@@ -707,7 +705,7 @@ export class Game {
     }
     if (this.invuln > 0) this.invuln -= dt
     this.player.root.position.x = this.x
-    this.player.root.position.y = this.y
+    this.player.root.position.y = this.y + this.hang
     this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
     // الدرع يومض في آخر ثانيتين
     this.shieldMesh.visible = this.shieldT > 2 || (this.shieldT > 0 && Math.floor(this.shieldT * 8) % 2 === 0)
@@ -716,9 +714,20 @@ export class Game {
   private animatePlayer(dt: number): void {
     const p = this.player
     if (this.phase === 'stumble') {
-      const k = Math.min(1, this.stumbleT / 0.35)
-      p.body.rotation.x = -1.4 * k
-      p.body.position.y = 0.3 * k
+      // يقع للأمام، ثم يرفعه محمد علي من ياقته فيتدلّى ويحرّك قدميه، ثم يُفلته
+      const t = this.stumbleT
+      const fall = ease(t / 0.35)
+      const lift = ease((t - 0.5) / 0.3) * (1 - ease((t - 2.3) / 0.45))
+      p.body.rotation.x = -1.4 * fall * (1 - lift) - 0.1 * lift
+      p.body.position.y = 0.3 * fall * (1 - lift)
+      this.hang = 0.4 * lift
+      const flail = lift * Math.sin(t * 13)
+      p.legL.rotation.x = 0.5 * flail
+      p.legR.rotation.x = -0.5 * flail
+      p.armL.rotation.x = -0.4 * flail
+      p.armR.rotation.x = 0.4 * flail
+      // يبتسم بإحراج
+      p.head.rotation.z = lift * Math.sin(t * 7) * 0.12
       return
     }
     if (this.slideT > 0) {
@@ -746,10 +755,121 @@ export class Game {
     void dt
   }
 
+  // ---------- محمد علي ----------
+  private runPose(r: Rig, phase: number, amp = 0.95): void {
+    const s = Math.sin(phase)
+    r.legL.rotation.x = s * amp
+    r.legR.rotation.x = -s * amp
+    r.armL.rotation.x = -s * amp
+    r.armR.rotation.x = s * amp
+    r.body.position.y = Math.abs(s) * 0.06
+  }
+
+  private updateAli(dt: number): void {
+    const a = this.ali
+    this.aliT += dt
+    const t = this.aliT
+    if (this.phase === 'stumble') {
+      this.updateCatch()
+      return
+    }
+    if (this.aliMode === 'intro') {
+      // يرفع قبضته ويهزّها غاضبًا وهو يصرخ، ويلتفت يمينًا ويسارًا
+      const now = performance.now() / 1000
+      a.armR.rotation.x = 2.6 + 0.25 * Math.sin(now * 14)
+      a.armR.rotation.z = -0.25
+      a.armL.rotation.x = 0.3
+      a.head.rotation.y = Math.sin(now * 2.2) * 0.35
+      a.body.position.y = Math.abs(Math.sin(now * 7)) * 0.05
+      a.legL.rotation.x = Math.sin(now * 7) * 0.12
+      a.legR.rotation.x = -Math.sin(now * 7) * 0.12
+    } else if (this.aliMode === 'chase') {
+      // يلتفت ناحية الجري ويركض بسرعة أقل من العالم فيبتعد عن الكادر ناحية الكاميرا
+      a.root.rotation.y += (0 - a.root.rotation.y) * Math.min(1, dt * 10)
+      a.armR.rotation.z = 0
+      a.head.rotation.y = 0
+      a.root.position.x += (this.x - a.root.position.x) * Math.min(1, dt * 2)
+      this.runPose(a, t * 14)
+      a.root.position.z += (2 + t * 9) * dt
+      if (a.root.position.z > 12) {
+        this.aliMode = 'gone'
+        a.root.visible = false
+      }
+    }
+  }
+
+  // لقطة الإمساك: يدخل من خلف الكاميرا، يمسك بياقة المدرس ويهزّه بتعبير منتصر ثم غاضب، ثم يغادر
+  private updateCatch(): void {
+    const a = this.ali
+    const t = this.stumbleT
+    a.root.visible = true
+    const px = this.x + 0.35
+    if (t < 0.45) {
+      const k = ease(t / 0.45)
+      a.root.position.set(px, 0, 12 - 11 * k)
+      a.root.rotation.y = 0
+      this.runPose(a, t * 20)
+      a.head.rotation.y = 0
+      a.armR.rotation.z = 0
+      if (a.smile) a.smile.visible = true
+      if (a.shout) a.shout.visible = false
+    } else if (t < 2.3) {
+      const g = ease((t - 0.45) / 0.3)
+      const shake = Math.sin(t * 15) * 0.1 * g
+      a.root.position.set(px, 0, 1.0)
+      a.root.rotation.y = 0.15 * g
+      a.body.position.y = 0
+      a.legL.rotation.x = 0
+      a.legR.rotation.x = 0
+      a.armL.rotation.x = 0.3 * g
+      a.armR.rotation.x = 1.95 * g + shake
+      a.armR.rotation.z = -0.55 * g
+      a.head.rotation.y = Math.sin(t * 5) * 0.15
+      // يبدّل بين ابتسامة المنتصر والصراخ الغاضب
+      const angry = Math.floor((t - 0.45) / 0.5) % 2 === 1
+      if (a.smile) a.smile.visible = !angry
+      if (a.shout) a.shout.visible = angry
+      if (a.browL && a.browR) {
+        a.browL.rotation.z = angry ? -0.45 : 0.2
+        a.browR.rotation.z = angry ? 0.45 : -0.1
+      }
+    } else {
+      const k = (t - 2.3) / 0.6
+      a.root.rotation.y = Math.PI * ease(k * 3)
+      a.armR.rotation.x = 1.95 * (1 - ease(k * 3))
+      a.armR.rotation.z = -0.55 * (1 - ease(k * 3))
+      if (a.smile) a.smile.visible = true
+      if (a.shout) a.shout.visible = false
+      if (k > 0.35) {
+        a.root.position.z += 0.5 + (k - 0.35) * 40
+        this.runPose(a, t * 20)
+      }
+    }
+  }
+
+  private camX = 0
+  private camBase = new THREE.Vector3()
+  private camLook = new THREE.Vector3()
+  private camOrbit = new THREE.Vector3()
+  private camTarget = new THREE.Vector3()
+
   private updateCamera(dt: number): void {
-    const cx = this.camera.position.x
-    this.camera.position.x = cx + (this.x * 0.45 - cx) * Math.min(1, dt * 6)
-    this.camera.lookAt(this.camera.position.x * 0.5, 1.3, -6)
+    this.camX += (this.x * 0.45 - this.camX) * Math.min(1, dt * 6)
+    this.camBase.set(this.camX, 4.8, 9.6)
+    this.camLook.set(this.camX * 0.5, 1.3, -6)
+    if (this.phase === 'stumble') {
+      // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
+      const t = this.stumbleT
+      const phi = 2.6 * (ease((t - 0.5) / 0.7) - ease((t - 2.25) / 0.6))
+      const w = clamp01(phi / 2.6)
+      this.catchPhi = phi
+      this.camTarget.set(this.x + 0.2, 1.5, 0.5)
+      this.camOrbit.set(this.camTarget.x + Math.sin(phi) * 5.2, 2.9, this.camTarget.z + Math.cos(phi) * 5.2)
+      this.camBase.lerp(this.camOrbit, w)
+      this.camLook.lerp(this.camTarget, w)
+    }
+    this.camera.position.copy(this.camBase)
+    this.camera.lookAt(this.camLook)
   }
 
   private moveWorld(speed: number, dt: number): void {
@@ -947,6 +1067,7 @@ export class Game {
         this.lives -= 1
         this.phase = 'stumble'
         this.stumbleT = 0
+        this.aliMode = 'arrive'
         this.slideT = 0
         this.emit(true)
         return
