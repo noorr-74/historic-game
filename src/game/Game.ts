@@ -445,7 +445,8 @@ export class Game {
   // سقطة عادية قصيرة تخصم محاولة. إذا نفدت المحاولات يمسك محمد علي بالمدرس (لقطة الإمساك) ثم تنتهي الجولة
   private startStumble(): void {
     this.catching = this.lives <= 0
-    this.stumbleDur = this.catching ? STUMBLE_SECONDS : 0.8
+    // السقطة العادية: وقوع (0.4 ث) ثم استلقاء قصير ثم قيام والعودة للجري
+    this.stumbleDur = this.catching ? STUMBLE_SECONDS : 1.05
     this.phase = 'stumble'
     this.stumbleT = 0
     this.slideT = 0
@@ -861,18 +862,20 @@ export class Game {
     const airborne = this.y > 0.02 && (this.phase === 'running' || this.phase === 'countdown')
     let key: string
     if (this.phase === 'stumble') {
-      if (t < 0.5) key = 'trip'
-      else if (this.catching && t < CATCH_RELEASE_AT) key = 'flail'
-      else key = this.catching ? 'idle' : 'run'
+      if (!this.catching) key = t < 0.65 ? 'trip' : 'run'
+      else if (t < 0.5) key = 'trip'
+      else key = t < CATCH_RELEASE_AT ? 'flail' : 'idle'
     } else if (airborne) key = 'jump'
     else if (this.slideT > 0) key = 'slide'
     else if (this.phase === 'running') key = 'run'
     else key = 'idle'
 
     if (key !== this.playerAnim) {
+      const prev = this.playerAnim
       this.playerAnim = key
       switch (key) {
-        case 'trip': m.play('trip', 0.08, { once: true, timeScale: 1.5, restart: true }); break
+        // أول 0.6 ثانية من مقطع التعثر وقفة بلا حركة؛ الوقوع الفعلي بين 0.75 و1.35، فنبدأ من 0.55
+        case 'trip': m.play('trip', 0.06, { once: true, timeScale: 1.6, startAt: 0.55, restart: true }); break
         case 'flail': m.play('run', 0.15, { timeScale: 1.4, restart: true }); break
         // نضغط الحركة لتنتهي مع انتهاء الفعل في المنطق (زمن الهواء 2v/g وزمن الانزلاق)
         case 'jump':
@@ -881,7 +884,8 @@ export class Game {
         case 'slide':
           m.play('slide', 0.05, { once: true, timeScale: m.actions.slide.getClip().duration / SLIDE_SECONDS, restart: true })
           break
-        case 'run': m.play('run', 0.15, { restart: true }); break
+        // بعد السقوط ينهض بمزج أبطأ حتى لا يقفز فجأة من الاستلقاء للجري
+        case 'run': m.play('run', prev === 'trip' ? 0.3 : 0.15, { restart: true }); break
         default: m.play('idle', 0.2, { restart: true })
       }
     }
@@ -1213,7 +1217,9 @@ export class Game {
       const hit =
         o.kind === 'barrier' ? this.slideT <= 0 : this.y < OBSTACLE_HEIGHT[o.kind]
       if (hit && this.shieldT > 0) {
-        // الدرع يمتص اصطدامًا واحدًا ثم يختفي
+        // الدرع يمتص اصطدامًا واحدًا ثم يختفي (والعائق يتحطم)
+        this.scene.remove(o.mesh)
+        this.obstacles = this.obstacles.filter((x) => x !== o)
         this.shieldT = 0
         this.invuln = 0.6
         this.emit(true)
@@ -1221,6 +1227,9 @@ export class Game {
       }
       if (hit) {
         this.lives -= 1
+        // العائق الذي خبط فيه يتحطم ويختفي حتى لا يخترقه المدرس وهو يقع، ولا يخبط فيه ثانية
+        this.scene.remove(o.mesh)
+        this.obstacles = this.obstacles.filter((x) => x !== o)
         this.startStumble()
         return
       }
