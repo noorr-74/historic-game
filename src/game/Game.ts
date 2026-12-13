@@ -76,7 +76,7 @@ const ease = (k: number): number => {
 }
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 28
-const SLIDE_SECONDS = 0.8
+const SLIDE_SECONDS = 0.7
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
@@ -874,8 +874,13 @@ export class Game {
       switch (key) {
         case 'trip': m.play('trip', 0.08, { once: true, timeScale: 1.5, restart: true }); break
         case 'flail': m.play('run', 0.15, { timeScale: 1.4, restart: true }); break
-        case 'jump': m.play('jump', 0.06, { once: true, timeScale: 1.33, restart: true }); break
-        case 'slide': m.play('slide', 0.06, { once: true, timeScale: 1.7, restart: true }); break
+        // نضغط الحركة لتنتهي مع انتهاء الفعل في المنطق (زمن الهواء 2v/g وزمن الانزلاق)
+        case 'jump':
+          m.play('jump', 0.06, { once: true, timeScale: m.actions.jump.getClip().duration / ((2 * JUMP_VELOCITY) / GRAVITY), restart: true })
+          break
+        case 'slide':
+          m.play('slide', 0.05, { once: true, timeScale: m.actions.slide.getClip().duration / SLIDE_SECONDS, restart: true })
+          break
         case 'run': m.play('run', 0.15, { restart: true }); break
         default: m.play('idle', 0.2, { restart: true })
       }
