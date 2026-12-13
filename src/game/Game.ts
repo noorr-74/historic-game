@@ -65,7 +65,9 @@ const BASE_SPEED = 15
 const SPEED_RAMP = 0.45
 const INVULN_SECONDS = 2
 // مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
-const STUMBLE_SECONDS = 2.9
+const STUMBLE_SECONDS = 4.3
+// لحظة إفلات المدرس داخل لقطة الإمساك (قبلها يرفعه ويهزّه)
+const CATCH_RELEASE_AT = 3.6
 const clamp01 = (k: number): number => Math.max(0, Math.min(1, k))
 const ease = (k: number): number => {
   const c = clamp01(k)
@@ -197,7 +199,11 @@ function sprite(file: string, size: number, bottom = 0, sizeY = size): THREE.Spr
 
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
-const FACADE_COUNT = 12
+const FACADE_COUNT = 15
+// الشارع يمتد خلف اللاعب أيضًا ليظهر عند دوران الكاميرا في لقطة الإمساك
+const FACADE_START_Z = 42
+const PROP_COUNT = 12
+const DASH_COUNT = 29
 const facadeGeometry = new THREE.PlaneGeometry(FACADE_SIZE, FACADE_SIZE)
 const facadeMaterials = new Map<string, THREE.MeshBasicMaterial>()
 
@@ -501,29 +507,29 @@ export class Game {
   // ---------- العالم ----------
   private buildWorld(): void {
     const ground = new THREE.Mesh(box, this.groundMat)
-    ground.scale.set(7.2, 0.2, 260)
+    ground.scale.set(7.2, 0.2, 320)
     ground.position.set(0, -0.1, -90)
     this.scene.add(ground)
     // الرصيف يمتد تحت واجهات المباني (x=±6.4) ليلتصق بها بلا فاصل
     for (const side of [-1, 1]) {
       const walk = new THREE.Mesh(box, this.sidewalkMat)
-      walk.scale.set(3.4, 0.35, 260)
+      walk.scale.set(3.4, 0.35, 320)
       walk.position.set(side * 5.3, 0.05, -90)
       this.scene.add(walk)
     }
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < DASH_COUNT; i++) {
       for (const x of [-1, 1]) {
-        const d = part(box, 0x8d6c4c, 0.14, 0.04, 2.4, x, 0.02, -i * 7)
+        const d = part(box, 0x8d6c4c, 0.14, 0.04, 2.4, x, 0.02, 28 - i * 7)
         this.scene.add(d)
         this.dashes.push(d)
       }
     }
     // نخل وطاولات أواني على الرصيفين
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < PROP_COUNT; i++) {
       for (const side of [-1, 1]) {
         const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'cairo-jars-stall.png' : 'cairo-palm.png'
         const prop = buildProp(file)
-        prop.position.set(side * 4.7, 0.1, -i * 14 + 4)
+        prop.position.set(side * 4.7, 0.1, 32 - i * 14)
         this.scene.add(prop)
         this.props.push(prop)
       }
@@ -534,7 +540,7 @@ export class Game {
       for (const side of [-1, 1]) {
         const file = facades[(i * 2 + (side > 0 ? 1 : 0)) % facades.length]
         const plane = new THREE.Mesh(facadeGeometry, facadeMaterial(file))
-        plane.position.set(side * 6.4, FACADE_SIZE / 2 + 0.2, 6 - i * FACADE_SIZE)
+        plane.position.set(side * 6.4, FACADE_SIZE / 2 + 0.2, FACADE_START_Z - i * FACADE_SIZE)
         plane.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2
         this.scene.add(plane)
         this.scenery.push(plane)
@@ -744,7 +750,7 @@ export class Game {
       // يقع للأمام، ثم يرفعه محمد علي من ياقته فيتدلّى ويحرّك قدميه، ثم يُفلته
       const t = this.stumbleT
       const fall = ease(t / 0.35)
-      const lift = ease((t - 0.5) / 0.3) * (1 - ease((t - 2.3) / 0.45))
+      const lift = ease((t - 0.5) / 0.3) * (1 - ease((t - CATCH_RELEASE_AT) / 0.45))
       p.body.rotation.x = -1.4 * fall * (1 - lift) - 0.1 * lift
       p.body.position.y = 0.3 * fall * (1 - lift)
       this.hang = 0.4 * lift
@@ -840,7 +846,7 @@ export class Game {
       a.armR.rotation.z = 0
       if (a.smile) a.smile.visible = true
       if (a.shout) a.shout.visible = false
-    } else if (t < 2.3) {
+    } else if (t < CATCH_RELEASE_AT) {
       const g = ease((t - 0.45) / 0.3)
       const shake = Math.sin(t * 15) * 0.1 * g
       a.root.position.set(px, 0, 1.0)
@@ -861,7 +867,7 @@ export class Game {
         a.browR.rotation.z = angry ? 0.45 : -0.1
       }
     } else {
-      const k = (t - 2.3) / 0.6
+      const k = (t - CATCH_RELEASE_AT) / 0.65
       a.root.rotation.y = Math.PI * ease(k * 3)
       a.armR.rotation.x = 1.95 * (1 - ease(k * 3))
       a.armR.rotation.z = -0.55 * (1 - ease(k * 3))
@@ -887,7 +893,7 @@ export class Game {
     if (this.phase === 'stumble' && this.catching) {
       // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
       const t = this.stumbleT
-      const phi = 2.6 * (ease((t - 0.5) / 0.7) - ease((t - 2.25) / 0.6))
+      const phi = 2.6 * (ease((t - 0.5) / 0.7) - ease((t - CATCH_RELEASE_AT + 0.05) / 0.65))
       const w = clamp01(phi / 2.6)
       this.catchPhi = phi
       this.camTarget.set(this.x + 0.2, 1.5, 0.5)
@@ -916,15 +922,15 @@ export class Game {
     if (this.gate) this.gate.position.z += dz
     for (const s of this.scenery) {
       s.position.z += dz
-      if (s.position.z > DESPAWN_Z + 12) s.position.z -= FACADE_COUNT * FACADE_SIZE
+      if (s.position.z > FACADE_START_Z + FACADE_SIZE) s.position.z -= FACADE_COUNT * FACADE_SIZE
     }
     for (const p of this.props) {
       p.position.z += dz
-      if (p.position.z > DESPAWN_Z + 6) p.position.z -= 9 * 14
+      if (p.position.z > 40) p.position.z -= PROP_COUNT * 14
     }
     for (const d of this.dashes) {
       d.position.z += dz
-      if (d.position.z > DESPAWN_Z) d.position.z -= 20 * 7
+      if (d.position.z > 31) d.position.z -= DASH_COUNT * 7
     }
     this.obstacles = this.obstacles.filter((o) => this.keep(o.mesh))
     this.coinsList = this.coinsList.filter((c) => this.keep(c.mesh))
