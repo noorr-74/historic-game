@@ -66,9 +66,9 @@ const BASE_SPEED = 15
 const SPEED_RAMP = 0.45
 const INVULN_SECONDS = 2
 // مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
-const STUMBLE_SECONDS = 4.3
+const STUMBLE_SECONDS = 4.9
 // لحظة إفلات المدرس داخل لقطة الإمساك (قبلها يرفعه ويهزّه)
-const CATCH_RELEASE_AT = 3.6
+const CATCH_RELEASE_AT = 3.8
 const clamp01 = (k: number): number => Math.max(0, Math.min(1, k))
 const ease = (k: number): number => {
   const c = clamp01(k)
@@ -864,7 +864,7 @@ export class Game {
     if (this.phase === 'stumble') {
       if (!this.catching) key = t < 0.65 ? 'trip' : 'run'
       else if (t < 0.5) key = 'trip'
-      else key = t < CATCH_RELEASE_AT ? 'flail' : 'idle'
+      else key = t < CATCH_RELEASE_AT ? 'dejected' : 'idle'
     } else if (airborne) key = 'jump'
     else if (this.slideT > 0) key = 'slide'
     else if (this.phase === 'running') key = 'run'
@@ -876,7 +876,8 @@ export class Game {
       switch (key) {
         // أول 0.6 ثانية من مقطع التعثر وقفة بلا حركة؛ الوقوع الفعلي بين 0.75 و1.35، فنبدأ من 0.55
         case 'trip': m.play('trip', 0.06, { once: true, timeScale: 1.6, startAt: 0.55, restart: true }); break
-        case 'flail': m.play('run', 0.15, { timeScale: 1.4, restart: true }); break
+        // محبط ومرتخٍ وهو معلّق من ياقته: وقفة هادئة مع رأس منكسر (الأوضاع تُضاف أدناه)
+        case 'dejected': m.play('idle', 0.3, { restart: true }); break
         // نضغط الحركة لتنتهي مع انتهاء الفعل في المنطق (زمن الهواء 2v/g وزمن الانزلاق)
         case 'jump':
           m.play('jump', 0.06, { once: true, timeScale: m.actions.jump.getClip().duration / ((2 * JUMP_VELOCITY) / GRAVITY), restart: true })
@@ -890,6 +891,14 @@ export class Game {
       }
     }
     if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
+
+    // الإحباط: رأس منكسر للأمام ورقبة وظهر مائلان وتأرجح بطيء، يتلاشى عند الإفلات
+    const dejected = key === 'dejected'
+    const now = performance.now() / 1000
+    m.pose('Head', dejected ? [0.65, Math.sin(now * 1.3) * 0.12, 0] : null)
+    m.pose('Neck', dejected ? [0.3, 0, 0] : null)
+    m.pose('Spine1', dejected ? [0.25, 0, 0] : null)
+    m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
     m.update(dt)
   }
 
@@ -994,7 +1003,7 @@ export class Game {
         a.browR.rotation.z = angry ? 0.45 : -0.1
       }
     } else {
-      const k = (t - CATCH_RELEASE_AT) / 0.65
+      const k = (t - CATCH_RELEASE_AT) / 1.0
       a.root.rotation.y = Math.PI * ease(k * 3)
       a.armR.rotation.x = 1.95 * (1 - ease(k * 3))
       a.armR.rotation.z = -0.55 * (1 - ease(k * 3))
@@ -1020,7 +1029,7 @@ export class Game {
     if (this.phase === 'stumble' && this.catching) {
       // أثناء لقطة الإمساك تدور الكاميرا حول الاثنين لتُظهر وجهيهما ثم تعود
       const t = this.stumbleT
-      const phi = 2.6 * (ease((t - 0.5) / 0.7) - ease((t - CATCH_RELEASE_AT + 0.05) / 0.65))
+      const phi = 2.6 * (ease((t - 0.5) / 1.8) - ease((t - CATCH_RELEASE_AT + 0.05) / 1.0))
       const w = clamp01(phi / 2.6)
       this.catchPhi = phi
       this.camTarget.set(this.x + 0.2, 1.5, 0.5)
