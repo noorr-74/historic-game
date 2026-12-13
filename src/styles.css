@@ -33,6 +33,12 @@ body {
   border: 1px solid #f6e7bd88;
 }
 
+.world-chip {
+  position: absolute; top: 46px; right: 12px; pointer-events: none;
+  background: #1d4f57cc; color: #fff; font-size: 13px; font-weight: 700;
+  padding: 3px 10px; border-radius: 999px;
+}
+.reward-toast.gate-toast { top: 34%; background: #1d4f57; }
 .effects {
   position: absolute; top: 52px; left: 12px; display: flex; gap: 8px; pointer-events: none;
 }

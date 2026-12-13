@@ -26,6 +26,7 @@ const ar = (n: number): string => n.toLocaleString('ar-EG')
 
 const INITIAL_HUD: Hud = {
   phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
+  worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0,
 }
 
 export default function App() {
@@ -36,6 +37,19 @@ export default function App() {
   const [secondsLeft, setSecondsLeft] = useState(ANSWER_SECONDS)
   const [reward, setReward] = useState<RewardKind | null>(null)
   const rewardTimer = useRef<number>(0)
+  const [gateToast, setGateToast] = useState('')
+  const stageKey = `${hud.worldIndex}-${hud.final}`
+  const prevStage = useRef(stageKey)
+
+  // رسالة قصيرة عند عبور البوابة
+  useEffect(() => {
+    if (prevStage.current === stageKey) return
+    prevStage.current = stageKey
+    if (hud.phase === 'ready' || hud.phase === 'countdown') return
+    setGateToast(hud.final ? 'التحدي الأخير!' : hud.worldName)
+    const id = window.setTimeout(() => setGateToast(''), 2200)
+    return () => window.clearTimeout(id)
+  }, [stageKey, hud.final, hud.phase, hud.worldName])
 
   useEffect(() => {
     const mount = mountRef.current
@@ -86,9 +100,19 @@ export default function App() {
           <div className="hud-item">{'❤'.repeat(hud.lives)}{'♡'.repeat(MAX_LIVES - hud.lives)}</div>
           <div className="hud-item">النقاط {ar(hud.score)}</div>
           <div className="hud-item">🪙 {ar(hud.coins)}</div>
-          <div className="hud-time">{ar(WORLD_SECONDS - hud.worldTime)} ث</div>
+          <div className="hud-time">
+            {hud.final ? `التحدي الأخير ${ar(hud.finalLeft)} ث` : `${ar(WORLD_SECONDS - hud.worldTime)} ث`}
+          </div>
         </div>
       )}
+
+      {playing && !hud.final && (
+        <div className="world-chip">
+          عالم {ar(hud.worldIndex + 1)} من {ar(hud.worldCount)}
+        </div>
+      )}
+
+      {gateToast && <div className="reward-toast gate-toast">{gateToast}</div>}
 
       {playing && (hud.doubleLeft > 0 || hud.shieldLeft > 0) && (
         <div className="effects">
@@ -111,7 +135,7 @@ export default function App() {
 
       {(hud.phase === 'over' || hud.phase === 'complete') && (
         <div className="overlay">
-          <h1>{hud.phase === 'over' ? 'انتهت المحاولات' : 'أنهيت العالم'}</h1>
+          <h1>{hud.phase === 'over' ? 'انتهت المحاولات' : 'كسبت الجولة! 🎉'}</h1>
           <p>النقاط: {ar(hud.score)}</p>
           <button onClick={() => gameRef.current?.start()}>العب تاني</button>
         </div>

@@ -13,7 +13,34 @@ export interface Hud {
   countdown: number
   doubleLeft: number
   shieldLeft: number
+  worldIndex: number
+  worldCount: number
+  worldName: string
+  final: boolean
+  finalLeft: number
 }
+
+export interface WorldTheme {
+  name: string
+  sky: number
+  fog: number
+  ground: number
+  sidewalk: number
+}
+
+// الأول هو عالم القاهرة (الحملة الفرنسية). الباقي مؤقت لاختبار الانتقال بين العوالم
+// وسيُستبدل بعوالم المنهج الحقيقية عند تصميمها.
+export const WORLD_THEMES: WorldTheme[] = [
+  { name: 'القاهرة — الحملة الفرنسية', sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80 },
+  { name: 'عالم تجريبي ٢', sky: 0xf3b27a, fog: 0xf0c49a, ground: 0xa07a62, sidewalk: 0xc9a07a },
+  { name: 'عالم تجريبي ٣', sky: 0x8a9fd0, fog: 0xb6bedc, ground: 0x8c7c78, sidewalk: 0xb0a0a0 },
+  { name: 'عالم تجريبي ٤', sky: 0x9ad6b4, fog: 0xcfe6c4, ground: 0x9a8a64, sidewalk: 0xc2b080 },
+  { name: 'عالم تجريبي ٥', sky: 0xd6a0c8, fog: 0xe6c4d8, ground: 0x9a7a88, sidewalk: 0xc4a0b0 },
+  { name: 'عالم تجريبي ٦', sky: 0x7ab6c8, fog: 0xa8d0d8, ground: 0x7e8a8c, sidewalk: 0xa8b4b4 },
+]
+
+export const FINAL_SECONDS = 25
+const ROW_GAP_FINAL = 9
 
 export interface GameCallbacks {
   onHud(hud: Hud): void
@@ -43,8 +70,50 @@ const SLIDE_SECONDS = 0.8
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
-function worldSpeed(worldTime: number): number {
-  return BASE_SPEED * (1 + SPEED_RAMP * Math.min(1, worldTime / WORLD_SECONDS))
+// كل عالم تالٍ يبدأ أسرع قليلًا، وداخل العالم ترتفع السرعة تدريجيًا
+function worldSpeed(worldIndex: number, worldTime: number): number {
+  return BASE_SPEED * (1 + 0.05 * worldIndex) * (1 + SPEED_RAMP * Math.min(1, worldTime / WORLD_SECONDS))
+}
+
+function signTexture(text: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 1024
+  c.height = 256
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#7a1f3d'
+  ctx.fillRect(0, 0, 1024, 256)
+  ctx.strokeStyle = '#f6e7bd'
+  ctx.lineWidth = 10
+  ctx.strokeRect(14, 14, 996, 228)
+  ctx.fillStyle = '#ffffff'
+  ctx.direction = 'rtl'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  let size = 100
+  ctx.font = `bold ${size}px 'Segoe UI', Tahoma, sans-serif`
+  while (ctx.measureText(text).width > 940 && size > 40) {
+    size -= 6
+    ctx.font = `bold ${size}px 'Segoe UI', Tahoma, sans-serif`
+  }
+  ctx.fillText(text, 512, 132)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+// بوابة تعبر المسارات الثلاثة، وعليها لافتة باسم العالم التالي
+function buildGate(label: string): THREE.Object3D {
+  const g = new THREE.Group()
+  g.add(part(box, 0x6b4a2b, 0.5, 4.6, 0.6, -3.3, 2.3, 0))
+  g.add(part(box, 0x6b4a2b, 0.5, 4.6, 0.6, 3.3, 2.3, 0))
+  g.add(part(box, 0x5c3b22, 7.4, 0.7, 0.8, 0, 4.6, 0))
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 1.4),
+    new THREE.MeshBasicMaterial({ map: signTexture(label) }),
+  )
+  sign.position.set(0, 3.7, 0.42)
+  g.add(sign)
+  return g
 }
 
 type ObstacleKind = 'crate' | 'barrier' | 'cart'
@@ -211,6 +280,17 @@ export class Game {
   private rowDistance = 0
   private quietRows = 0
 
+  private worldIndex = 0
+  private worldCount = 3
+  private stage: 'world' | 'final' = 'world'
+  private finalTime = 0
+  private gate: THREE.Object3D | null = null
+  private gateSpawned = false
+  private groundMat = new THREE.MeshLambertMaterial({ color: WORLD_THEMES[0].ground })
+  private sidewalkMat = new THREE.MeshLambertMaterial({ color: WORLD_THEMES[0].sidewalk })
+  private envCurrent = [0, 1, 2, 3].map(() => new THREE.Color())
+  private envTarget = [0, 1, 2, 3].map(() => new THREE.Color())
+
   private lane = 1
   private x = 0
   private y = 0
@@ -279,7 +359,8 @@ export class Game {
     this.renderer.domElement.remove()
   }
 
-  start(): void {
+  start(worldCount = 3): void {
+    this.worldCount = Math.max(1, Math.min(worldCount, WORLD_THEMES.length))
     this.reset()
     this.phase = 'countdown'
     this.countdown = 3
@@ -319,12 +400,97 @@ export class Game {
     this.score += this.doubleT > 0 ? points * 2 : points
   }
 
+  // ---------- العوالم والبوابات ----------
+  private setTheme(index: number, instant: boolean): void {
+    const t = WORLD_THEMES[Math.min(index, WORLD_THEMES.length - 1)]
+    const colors = [t.sky, t.fog, t.ground, t.sidewalk]
+    colors.forEach((c, i) => {
+      this.envTarget[i].set(c)
+      if (instant) this.envCurrent[i].copy(this.envTarget[i])
+    })
+    if (instant) this.applyEnv()
+  }
+
+  private updateEnv(dt: number): void {
+    const k = Math.min(1, dt * 2.5)
+    for (let i = 0; i < 4; i++) this.envCurrent[i].lerp(this.envTarget[i], k)
+    this.applyEnv()
+  }
+
+  private applyEnv(): void {
+    const [sky, fog, ground, sidewalk] = this.envCurrent
+    ;(this.scene.background as THREE.Color).copy(sky)
+    ;(this.scene.fog as THREE.Fog).color.copy(fog)
+    this.groundMat.color.copy(ground)
+    this.sidewalkMat.color.copy(sidewalk)
+  }
+
+  private speedAt(worldTime: number): number {
+    if (this.stage === 'final') return worldSpeed(this.worldCount - 1, WORLD_SECONDS) * 1.08
+    return worldSpeed(this.worldIndex, worldTime)
+  }
+
+  // المسافة التي سيقطعها العالم حتى الوصول للحظة target، بحسب منحنى تسارع السرعة المتوقع
+  private predictDistance(target: number): number {
+    let dist = 0
+    let factor = this.speedFactor
+    for (let t = this.worldTime; t < target; t += 0.1) {
+      factor = Math.min(1, factor + 0.1 / 3.5)
+      dist += this.speedAt(t) * factor * 0.1
+    }
+    return dist
+  }
+
+  private spawnGate(z: number): void {
+    const isLast = this.worldIndex + 1 >= this.worldCount
+    const label = isLast ? 'التحدي الأخير' : WORLD_THEMES[this.worldIndex + 1].name
+    // نخلي محيط البوابة خاليًا من العوائق والعملات والأسئلة
+    const clear = (m: THREE.Object3D): boolean => {
+      const near = Math.abs(m.position.z - z) < 12
+      if (near) this.scene.remove(m)
+      return !near
+    }
+    this.obstacles = this.obstacles.filter((o) => clear(o.mesh))
+    this.coinsList = this.coinsList.filter((c) => clear(c.mesh))
+    this.questionIcons = this.questionIcons.filter((q) => clear(q.mesh))
+    const mesh = buildGate(label)
+    mesh.position.set(0, 0, z)
+    this.scene.add(mesh)
+    this.gate = mesh
+    this.gateSpawned = true
+  }
+
+  // اللاعب عبر البوابة: ننتقل للعالم التالي (أو للتحدي الأخير) بلا توقف
+  private passGate(): void {
+    if (this.gate) this.scene.remove(this.gate)
+    this.gate = null
+    this.gateSpawned = false
+    this.quietRows = 2
+    if (this.worldIndex + 1 < this.worldCount) {
+      this.worldIndex += 1
+      this.worldTime = 0
+      this.nextQuestion = 0
+      this.setTheme(this.worldIndex, false)
+    } else {
+      this.stage = 'final'
+      this.finalTime = 0
+      this.nextQuestion = 99
+      this.rowDistance = 0
+    }
+    this.emit(true)
+  }
+
   // ---------- العالم ----------
   private buildWorld(): void {
-    const ground = part(box, 0xb08a66, 7.2, 0.2, 260, 0, -0.1, -90)
+    const ground = new THREE.Mesh(box, this.groundMat)
+    ground.scale.set(7.2, 0.2, 260)
+    ground.position.set(0, -0.1, -90)
     this.scene.add(ground)
     for (const side of [-1, 1]) {
-      this.scene.add(part(box, 0xcfae80, 2.4, 0.35, 260, side * 4.8, 0.05, -90))
+      const walk = new THREE.Mesh(box, this.sidewalkMat)
+      walk.scale.set(2.4, 0.35, 260)
+      walk.position.set(side * 4.8, 0.05, -90)
+      this.scene.add(walk)
     }
     for (let i = 0; i < 20; i++) {
       for (const x of [-1, 1]) {
@@ -362,6 +528,13 @@ export class Game {
     for (const o of this.obstacles) this.scene.remove(o.mesh)
     for (const c of this.coinsList) this.scene.remove(c.mesh)
     for (const q of this.questionIcons) this.scene.remove(q.mesh)
+    if (this.gate) this.scene.remove(this.gate)
+    this.gate = null
+    this.gateSpawned = false
+    this.worldIndex = 0
+    this.stage = 'world'
+    this.finalTime = 0
+    this.setTheme(0, true)
     this.obstacles = []
     this.coinsList = []
     this.questionIcons = []
@@ -455,7 +628,7 @@ export class Game {
 
     const moving = this.phase === 'running'
     if (moving) this.speedFactor = Math.min(1, this.speedFactor + dt / 3.5)
-    const speed = moving ? worldSpeed(this.worldTime) * this.speedFactor : 0
+    const speed = moving ? this.speedAt(this.worldTime) * this.speedFactor : 0
 
     if (this.phase === 'stumble') {
       this.stumbleT += dt
@@ -473,16 +646,20 @@ export class Game {
     }
 
     if (moving) {
-      this.worldTime += dt
-      this.addScore(10 * dt)
+      if (this.stage === 'world') this.worldTime += dt
+      else this.finalTime += dt
+      // معدل السكور: 10 نقاط/ثانية في العالم الأول ويزيد نقطتين مع كل عالم تالٍ
+      this.addScore((10 + 2 * Math.min(this.worldIndex, this.worldCount - 1)) * dt)
       if (this.doubleT > 0) this.doubleT = Math.max(0, this.doubleT - dt)
       if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt)
       this.runPhase += dt * (6 + speed * 0.45)
       this.spawn(speed, dt)
       this.collide()
-      if (this.worldTime >= WORLD_SECONDS) this.phase = 'complete'
+      if (this.gate && this.gate.position.z >= 0) this.passGate()
+      if (this.stage === 'final' && this.finalTime >= FINAL_SECONDS) this.phase = 'complete'
     }
 
+    this.updateEnv(dt)
     this.movePlayer(dt)
     this.moveWorld(speed, dt)
     this.animatePlayer(dt)
@@ -565,6 +742,7 @@ export class Game {
       q.mesh.rotation.y += dt * 2
       q.mesh.position.y = 1.6 + Math.sin(performance.now() / 300) * 0.15
     }
+    if (this.gate) this.gate.position.z += dz
     for (const s of this.scenery) {
       s.position.z += dz
       if (s.position.z > DESPAWN_Z + 10) s.position.z -= 14 * 9
@@ -593,24 +771,23 @@ export class Game {
   // ---------- التوليد ----------
   private spawn(speed: number, dt: number): void {
     const target = QUESTION_TIMES[this.nextQuestion]
-    if (target !== undefined) {
-      // المسافة التي سيقطعها العالم حتى لحظة السؤال، بحسب منحنى تسارع السرعة المتوقع
-      let dist = 0
-      let factor = this.speedFactor
-      for (let t = this.worldTime; t < target; t += 0.1) {
-        factor = Math.min(1, factor + 0.1 / 3.5)
-        dist += worldSpeed(t) * factor * 0.1
-      }
+    if (this.stage === 'world' && target !== undefined) {
+      const dist = this.predictDistance(target)
       if (dist <= Math.abs(SPAWN_Z)) {
         this.spawnQuestion(this.nextQuestion, -dist)
         this.nextQuestion += 1
         this.quietRows = 2
       }
     }
+    if (this.stage === 'world' && !this.gateSpawned) {
+      const dist = this.predictDistance(WORLD_SECONDS)
+      if (dist <= Math.abs(SPAWN_Z)) this.spawnGate(-dist)
+    }
 
+    const gap = this.stage === 'final' ? ROW_GAP_FINAL : ROW_GAP
     this.rowDistance += speed * dt
-    while (this.rowDistance >= ROW_GAP) {
-      this.rowDistance -= ROW_GAP
+    while (this.rowDistance >= gap) {
+      this.rowDistance -= gap
       this.spawnRow(SPAWN_Z + this.rowDistance)
     }
   }
@@ -653,13 +830,40 @@ export class Game {
     }
   }
 
-  private spawnRow(z: number): void {
-    const lane = Math.floor(Math.random() * 3)
+  // تحدي عوائق نهائي: عوائق فقط، صفوف أكثف، ومسار واحد حر في أغلب الصفوف
+  private spawnFinalRow(z: number): void {
     if (this.quietRows > 0) {
       this.quietRows -= 1
+      return
+    }
+    const kinds: ObstacleKind[] = ['crate', 'barrier', 'cart']
+    const pick = (): ObstacleKind => kinds[Math.floor(Math.random() * kinds.length)]
+    if (Math.random() < 0.2) {
+      const kind: ObstacleKind = Math.random() < 0.5 ? 'crate' : 'barrier'
+      for (let l = 0; l < 3; l++) this.addObstacle(kind, l, z)
+      return
+    }
+    const free = Math.floor(Math.random() * 3)
+    for (let l = 0; l < 3; l++) if (l !== free) this.addObstacle(pick(), l, z)
+  }
+
+  private spawnRow(z: number): void {
+    if (this.stage === 'final') {
+      this.spawnFinalRow(z)
+      return
+    }
+    const lane = Math.floor(Math.random() * 3)
+    // حول البوابة نكتفي بالعملات
+    const nearGate = this.gate !== null && Math.abs(z - this.gate.position.z) < 12
+    if (this.quietRows > 0 || nearGate) {
+      if (this.quietRows > 0) this.quietRows -= 1
       this.addCoins(lane, z, 3)
       return
     }
+    this.spawnRowNormal(lane, z)
+  }
+
+  private spawnRowNormal(lane: number, z: number): void {
     const roll = Math.random()
     if (roll < 0.3) {
       this.addCoins(lane, z, 5)
@@ -737,6 +941,11 @@ export class Game {
       countdown: this.countdown,
       doubleLeft: Math.ceil(this.doubleT),
       shieldLeft: Math.ceil(this.shieldT),
+      worldIndex: this.worldIndex,
+      worldCount: this.worldCount,
+      worldName: WORLD_THEMES[Math.min(this.worldIndex, WORLD_THEMES.length - 1)].name,
+      final: this.stage === 'final',
+      finalLeft: Math.max(0, Math.ceil(FINAL_SECONDS - this.finalTime)),
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return
