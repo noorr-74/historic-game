@@ -206,6 +206,57 @@ function sprite(file: string, size: number, bottom = 0, sizeY = size): THREE.Spr
   return s
 }
 
+// ---------- السماء: نسيج الشمس والسحب (يُرسم بالكود، بلا ملفات) ----------
+function glowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 256
+  const ctx = c.getContext('2d')!
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128)
+  g.addColorStop(0, 'rgba(255,250,225,1)')
+  g.addColorStop(0.12, 'rgba(255,240,190,0.95)')
+  g.addColorStop(0.35, 'rgba(255,214,140,0.35)')
+  g.addColorStop(1, 'rgba(255,200,120,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 256, 256)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+// سحابة ركامية ناعمة: دوائر متدرجة متراكبة بقاعدة أعرض وأخف
+function cloudTexture(seed: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 256
+  const ctx = c.getContext('2d')!
+  const rnd = (a: number): number => {
+    const s = Math.sin((a + seed * 13.1) * 78.233) * 43758.5453
+    return s - Math.floor(s)
+  }
+  const puff = (x: number, y: number, r: number, a: number): void => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, `rgba(255,255,255,${a})`)
+    g.addColorStop(0.55, `rgba(255,255,255,${a * 0.55})`)
+    g.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = g
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  for (let i = 0; i < 16; i++) {
+    const t = i / 15
+    const x = 70 + t * 372 + (rnd(i) - 0.5) * 30
+    const bump = Math.sin(t * Math.PI)
+    const y = 150 - bump * (28 + rnd(i + 20) * 34)
+    puff(x, y, 34 + bump * 34 + rnd(i + 40) * 14, 0.85)
+  }
+  // قاعدة مسطحة بظل رمادي أزرق خفيف
+  for (let i = 0; i < 8; i++) puff(80 + i * 48, 168, 40, 0.55)
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
 const FACADE_COUNT = 15
@@ -279,6 +330,10 @@ export class Game {
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
   private playerAnim = ''
+  private skyGroup = new THREE.Group()
+  private skyMat!: THREE.ShaderMaterial
+  private clouds: THREE.Sprite[] = []
+  private cloudMats: THREE.SpriteMaterial[] = []
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -346,6 +401,7 @@ export class Game {
     this.scene.add(sun)
 
     this.buildWorld()
+    this.buildSky()
     this.scene.add(this.player.root)
     this.scene.add(this.ali.root)
     const base = import.meta.env.BASE_URL
@@ -491,6 +547,7 @@ export class Game {
     const k = Math.min(1, dt * 2.5)
     for (let i = 0; i < 4; i++) this.envCurrent[i].lerp(this.envTarget[i], k)
     this.applyEnv()
+    this.driftClouds(dt)
   }
 
   private applyEnv(): void {
@@ -499,6 +556,90 @@ export class Game {
     ;(this.scene.fog as THREE.Fog).color.copy(fog)
     this.groundMat.color.copy(ground)
     this.sidewalkMat.color.copy(sidewalk)
+    this.applySkyColors()
+  }
+
+  // ---------- السماء ----------
+  // قبة بتدرج لوني (أزرق عميق في الأعلى، لون السماء في الوسط، ولون الضباب عند الأفق ليذوب مع
+  // المباني البعيدة) + شمس بهالة + سحب ناعمة تتحرك ببطء. تتبع الكاميرا فلا يظهر لها منظور.
+  private buildSky(): void {
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        top: { value: new THREE.Color(0x3d86d8) },
+        mid: { value: new THREE.Color(0x8fd0ff) },
+        horizon: { value: new THREE.Color(0xf3dcae) },
+      },
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        uniform vec3 top; uniform vec3 mid; uniform vec3 horizon;
+        varying vec3 vDir;
+        void main() {
+          float h = clamp(vDir.y, 0.0, 1.0);
+          vec3 c = mix(horizon, mid, smoothstep(0.0, 0.16, h));
+          c = mix(c, top, smoothstep(0.1, 0.7, h));
+          gl_FragColor = vec4(c, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    })
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 16), this.skyMat)
+    dome.renderOrder = -10
+    this.skyGroup.add(dome)
+
+    const sun = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }),
+    )
+    sun.position.set(-45, 52, -128)
+    sun.scale.set(95, 95, 1)
+    this.skyGroup.add(sun)
+
+    for (let v = 0; v < 3; v++) {
+      const mat = new THREE.SpriteMaterial({ map: cloudTexture(v + 1), depthWrite: false, fog: false, transparent: true, opacity: 0.92 })
+      this.cloudMats.push(mat)
+    }
+    const rnd = (a: number): number => {
+      const s = Math.sin(a * 91.7) * 43758.5453
+      return s - Math.floor(s)
+    }
+    for (let i = 0; i < 12; i++) {
+      const s = new THREE.Sprite(this.cloudMats[i % 3])
+      const size = 46 + rnd(i + 1) * 40
+      s.scale.set(size, size * 0.45, 1)
+      s.userData = { az: -1.35 + (i / 12) * 2.7, el: 0.13 + rnd(i + 7) * 0.42, speed: 0.004 + rnd(i + 3) * 0.006 }
+      this.skyGroup.add(s)
+      this.clouds.push(s)
+    }
+    this.scene.add(this.skyGroup)
+    this.applySkyColors()
+  }
+
+  private applySkyColors(): void {
+    if (!this.skyMat) return
+    const [sky, fog] = this.envCurrent
+    const u = this.skyMat.uniforms
+    ;(u.mid.value as THREE.Color).copy(sky)
+    ;(u.horizon.value as THREE.Color).copy(fog)
+    const hsl = { h: 0, s: 0, l: 0 }
+    sky.getHSL(hsl)
+    ;(u.top.value as THREE.Color).setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(0.2, hsl.l - 0.22))
+    for (const m of this.cloudMats) m.color.setRGB(1, 1, 1).lerp(fog, 0.3)
+  }
+
+  private driftClouds(dt: number): void {
+    const R = 138
+    for (const c of this.clouds) {
+      const d = c.userData as { az: number; el: number; speed: number }
+      d.az += d.speed * dt
+      if (d.az > 1.5) d.az = -1.5
+      c.position.set(R * Math.sin(d.az) * Math.cos(d.el), R * Math.sin(d.el), -R * Math.cos(d.az) * Math.cos(d.el))
+    }
   }
 
   private speedAt(worldTime: number): number {
@@ -1048,6 +1189,7 @@ export class Game {
     }
     this.camera.position.copy(this.camBase)
     this.camera.lookAt(this.camLook)
+    this.skyGroup.position.copy(this.camera.position)
   }
 
   private moveWorld(speed: number, dt: number): void {
