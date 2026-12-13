@@ -38,6 +38,108 @@ export interface MixamoOptions {
   height: number
   /** حركات نحذف منها ارتفاع الورك لأن اللعبة ترفع الشخصية بنفسها (مثل القفز) */
   noLift?: string[]
+  /**
+   * صورة وجه عالية الدقة تُلصق على مقدمة الرأس (لأن ألوان رؤوس المجسم لا تكفي لتفاصيل العينين).
+   * src: قصاصة من الصورة الأمامية الأصلية، offset: موضع القصاصة داخل الصورة الأصلية بالبكسل،
+   * figureBox: حدود الشخصية في الصورة الأصلية [minX, minY, maxX, maxY] (نفس التي يستخدمها الإسقاط).
+   */
+  face?: { src: string; offset: [number, number]; figureBox: [number, number, number, number] }
+}
+
+/** يبني لوح الوجه: قصاصة الصورة تُطابق مستطيل الرأس في المجسم بنفس تعيين الإسقاط، بحافة مموهة */
+async function buildFaceDecal(
+  fbx: THREE.Object3D,
+  mesh: THREE.SkinnedMesh,
+  face: NonNullable<MixamoOptions['face']>,
+): Promise<void> {
+  const head = fbx.getObjectByName('mixamorigHead')
+  const geo = mesh.geometry
+  const skinIndex = geo.attributes.skinIndex
+  const skinWeight = geo.attributes.skinWeight
+  const pos = geo.attributes.position
+  if (!head || !skinIndex || !skinWeight) return
+  const bones = mesh.skeleton.bones
+  const headIdx = bones.findIndex((b) => b.name === 'mixamorigHead')
+  geo.computeBoundingBox()
+  const g = geo.boundingBox!
+  const h = new THREE.Box3()
+  const v = new THREE.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    let best = 0
+    let bestW = -1
+    for (let k = 0; k < 4; k++) {
+      const w = skinWeight.getComponent(i, k)
+      if (w > bestW) {
+        bestW = w
+        best = skinIndex.getComponent(i, k)
+      }
+    }
+    if (best === headIdx) h.expandByPoint(v.fromBufferAttribute(pos, i))
+  }
+  if (h.isEmpty()) return
+
+  // مستطيل الرأس كنسب داخل الشخصية، ثم بكسلات الصورة الأصلية، ثم القصاصة
+  const [fx0, fy0, fx1, fy1] = face.figureBox
+  const toPx = (x: number, y: number): [number, number] => [
+    fx0 + ((x - g.min.x) / (g.max.x - g.min.x)) * (fx1 - fx0),
+    fy0 + (1 - (y - g.min.y) / (g.max.y - g.min.y)) * (fy1 - fy0),
+  ]
+  const [px0, py0] = toPx(h.min.x, h.max.y)
+  const [px1, py1] = toPx(h.max.x, h.min.y)
+  const img = new Image()
+  img.src = face.src
+  await img.decode()
+  const sx = px0 - face.offset[0]
+  const sy = py0 - face.offset[1]
+  const sw = px1 - px0
+  const sh = py1 - py0
+  const W = 256
+  const H = Math.round((W * sh) / sw)
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
+  // قناع بيضاوي بحافة مموهة حتى يذوب مع ألوان الرأس المحيطة
+  ctx.globalCompositeOperation = 'destination-in'
+  ctx.save()
+  ctx.translate(W / 2, H * 0.52)
+  ctx.scale(1, H / W)
+  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, W / 2)
+  grad.addColorStop(0, 'rgba(0,0,0,1)')
+  grad.addColorStop(0.62, 'rgba(0,0,0,1)')
+  grad.addColorStop(1, 'rgba(0,0,0,0)')
+  ctx.fillStyle = grad
+  ctx.beginPath()
+  ctx.arc(0, 0, W / 2, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+
+  // التموضع: وضع الربط (bind) ثابت الآن؛ نحول مركز الواجهة إلى فراغ عظمة الرأس
+  fbx.updateMatrixWorld(true)
+  const size = h.getSize(new THREE.Vector3())
+  const center = h.getCenter(new THREE.Vector3())
+  // أمام أبرز نقطة في الرأس (طرف الأنف) بقليل حتى لا يُدفن أي جزء من اللوح داخل الوجه
+  const frontLocal = new THREE.Vector3(center.x, center.y, h.max.z + 0.012)
+  const world = mesh.localToWorld(frontLocal.clone())
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(size.x, size.y),
+    new THREE.MeshLambertMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  )
+  plane.position.copy(head.worldToLocal(world))
+  // الوضع الأصلي: اللوح يواجه +z العالمي؛ نحذف دوران العظمة حتى يبقى كذلك
+  plane.quaternion.copy(head.getWorldQuaternion(new THREE.Quaternion()).invert())
+  head.add(plane)
 }
 
 interface FigureImage {
@@ -279,6 +381,14 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     // الوجهان: الشبكة المتولدة رقيقة عند حواف المعطف فنملأ الفتحات الظاهرة من الخلف
     m.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
     m.frustumCulled = false
+  }
+
+  if (opts.face && meshes.length) {
+    try {
+      await buildFaceDecal(fbx, meshes[0], opts.face)
+    } catch (e) {
+      console.warn('face decal failed, keeping vertex colours', e)
+    }
   }
 
   // القياس: نضبط الارتفاع حسب موضع عظمتي الورك والقدم ورأس الشبكة، والقدمان على الأرض

@@ -330,6 +330,7 @@ export class Game {
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
   private playerAnim = ''
+  private lookBack = 0
   private skyGroup = new THREE.Group()
   private skyMat!: THREE.ShaderMaterial
   private clouds: THREE.Sprite[] = []
@@ -414,6 +415,7 @@ export class Game {
       },
       frontImage: `${base}assets/models/ali/front.png`,
       backImage: `${base}assets/models/ali/back.png`,
+      face: { src: `${base}assets/models/ali/face.png`, offset: [312, 0], figureBox: [28, 32, 996, 1502] },
       height: 2.3,
     })
       .then((m) => {
@@ -435,6 +437,7 @@ export class Game {
       noLift: ['jump'],
       frontImage: `${base}assets/models/teacher/front.png`,
       backImage: `${base}assets/models/teacher/back.png`,
+      face: { src: `${base}assets/models/teacher/face.png`, offset: [312, 0], figureBox: [50, 32, 972, 1502] },
       height: 2.15,
     })
       .then((m) => {
@@ -1037,12 +1040,19 @@ export class Game {
     }
     if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
 
-    // الإحباط: رأس منكسر للأمام ورقبة وظهر مائلان وتأرجح بطيء، يتلاشى عند الإفلات
     const dejected = key === 'dejected'
     const now = performance.now() / 1000
-    m.pose('Head', dejected ? [0.65, Math.sin(now * 1.3) * 0.12, 0] : null)
-    m.pose('Neck', dejected ? [0.3, 0, 0] : null)
-    m.pose('Spine1', dejected ? [0.25, 0, 0] : null)
+    // يلتفت براسه وجذعه ناحية الكاميرا وهو يجري (كما في الكادر المعتمد) فيبان وجهه؛ التفاتة أخف في
+    // القفز والانزلاق، وبلا التفات عند السقوط. الدوران يتأرجح بين 3/4 جانبي ونظرة كاملة للخلف.
+    const wantLook = key === 'run' || key === 'idle' ? 1 : key === 'jump' || key === 'slide' ? 0.45 : 0
+    this.lookBack += (wantLook - this.lookBack) * Math.min(1, dt * 4)
+    const yaw = this.lookBack * (0.7 + 0.55 * ((Math.sin(now * 1.1) + 1) / 2))
+    const turning = yaw > 0.02 && !dejected
+    m.pose('Head', dejected ? [0.4, Math.sin(now * 1.3) * 0.12, 0] : turning ? [0, -yaw, 0] : null)
+    m.pose('Neck', dejected ? [0.2, 0, 0] : turning ? [0, -yaw * 0.55, 0] : null)
+    m.pose('Spine1', dejected ? [0.25, 0, 0] : turning ? [0, -yaw * 0.25, 0] : null)
+    m.pose('Spine2', turning ? [0, -yaw * 0.18, 0] : null)
+    // الإحباط: رأس منكسر قليلًا وظهر مائل وتأرجح جانبي بطيء، يتلاشى عند الإفلات
     m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
     m.update(dt)
   }

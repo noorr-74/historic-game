@@ -27,6 +27,8 @@ scene.add(sun)
 
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 1000)
 const controls = new OrbitControls(camera, renderer.domElement)
+;(window as unknown as { __cam: unknown; __ctl: unknown }).__cam = camera
+;(window as unknown as { __cam: unknown; __ctl: unknown }).__ctl = controls
 let mixer: THREE.AnimationMixer | null = null
 let mixerHook: ((dt: number) => void) | null = null
 let loopOverride: (() => void) | null = null
@@ -109,6 +111,11 @@ try {
       ),
       frontImage: `/assets/models/${charName}/front.png`,
       backImage: `/assets/models/${charName}/back.png`,
+      face: {
+        src: `/assets/models/${charName}/face.png`,
+        offset: [312, 0],
+        figureBox: charName === 'ali' ? [28, 32, 996, 1502] : [50, 32, 972, 1502],
+      },
       height: 2,
     })
     const playName = params.get('play') ?? 'run'
