@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // شخصية محمّلة من Mixamo (FBX بهيكل عظمي) وملوّنة وقت التحميل بإسقاط صور التصميم المعتمدة
 // (أمام وخلف) كألوان رؤوس. الخطوات: تحميل، تلوين، ثم تشغيل حركات (جري، وقوف...) بنفس الهيكل.
@@ -236,9 +237,32 @@ async function attachHead(
     if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
   })
   if (!src) return
-  const g = src.geometry.clone()
-  g.deleteAttribute('color')
-  if (!g.attributes.normal) g.computeVertexNormals()
+  // نلحم الرؤوس المتطابقة ونعيد حساب الاتجاهات: الشقوق والاتجاهات المنقسمة تظهر كخطوط بيضاء رفيعة على الوجه
+  const raw = src.geometry.clone()
+  raw.deleteAttribute('color')
+  raw.deleteAttribute('normal')
+  raw.deleteAttribute('uv')
+  const g = mergeVertices(raw, 1e-3)
+  // نحذف المثلثات الرفيعة الطويلة (شظايا الشبكة المتولدة): تظهر كخطوط بيضاء ناتئة على الوجه
+  {
+    const gp = g.attributes.position
+    const gi = g.index!
+    const keepIdx: number[] = []
+    const A = new THREE.Vector3()
+    const B = new THREE.Vector3()
+    const C = new THREE.Vector3()
+    for (let t = 0; t < gi.count; t += 3) {
+      A.fromBufferAttribute(gp, gi.getX(t))
+      B.fromBufferAttribute(gp, gi.getX(t + 1))
+      C.fromBufferAttribute(gp, gi.getX(t + 2))
+      const L = Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A))
+      const area = B.clone().sub(A).cross(C.clone().sub(A)).length() / 2
+      if (L > 0.09 && area / (L * L) < 0.012) continue
+      keepIdx.push(gi.getX(t), gi.getX(t + 1), gi.getX(t + 2))
+    }
+    g.setIndex(keepIdx)
+  }
+  g.computeVertexNormals()
   g.computeBoundingBox()
   const gb = g.boundingBox!
   const gs = gb.getSize(new THREE.Vector3())
@@ -261,9 +285,11 @@ async function attachHead(
     tL: { value: tL },
     tR: { value: tR },
     uC: { value: new THREE.Vector3(gc.x, gb.max.y, gc.z) },
+    uC3: { value: new THREE.Vector3(gc.x, gc.y - gs.y * 0.08, gc.z) },
     uK: { value: k },
   }
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff })
+  // الوجهان: الشبكة المتولدة فيها شقوق رفيعة تظهر الخلفية منها كخطوط فاتحة، فنرى باطن الجلد بدلها
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms)
     sh.vertexShader = sh.vertexShader
@@ -276,12 +302,13 @@ async function attachHead(
 varying vec3 vHP;
 varying vec3 vHN;
 uniform sampler2D tF; uniform sampler2D tB; uniform sampler2D tL; uniform sampler2D tR;
-uniform vec3 uC; uniform float uK;`,
+uniform vec3 uC; uniform vec3 uC3; uniform float uK;`,
       )
       .replace(
         '#include <map_fragment>',
         `{
-  vec3 n = normalize(vHN);
+  // اتجاه الإسقاط: مزيج من اتجاه السطح والاتجاه الشعاعي من مركز الرأس؛ اتجاهات الشبكة المتولدة مضطربة عند الطيات
+  vec3 n = normalize(0.35 * normalize(vHN) + 0.65 * normalize(vHP - uC3));
   float vy = 1.0 - (12.0 / 1536.0 + (uC.y - vHP.y) * uK);
   float dx = (vHP.x - uC.x) * uK;
   float dz = (vHP.z - uC.z) * uK;
@@ -297,8 +324,11 @@ uniform vec3 uC; uniform float uK;`,
   vec3 bg = vec3(0.791);
   wf *= smoothstep(0.04, 0.14, distance(cf, bg));
   wb *= smoothstep(0.04, 0.14, distance(cb, bg));
+  wb *= 1.0 - smoothstep(0.45, 0.6, min(cb.r, min(cb.g, cb.b)));
   wl *= smoothstep(0.04, 0.14, distance(cl, bg));
+  wl *= 1.0 - smoothstep(0.45, 0.6, min(cl.r, min(cl.g, cl.b)));
   wr *= smoothstep(0.04, 0.14, distance(cr, bg));
+  wr *= 1.0 - smoothstep(0.45, 0.6, min(cr.r, min(cr.g, cr.b)));
   float ws = wf + wb + wl + wr;
   vec3 mixed = (cf * wf + cb * wb + cl * wl + cr * wr) / max(ws, 1e-4);
   diffuseColor.rgb *= mix(vec3(0.045, 0.03, 0.028), mixed, smoothstep(0.0005, 0.02, ws));
