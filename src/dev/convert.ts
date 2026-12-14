@@ -167,6 +167,119 @@ async function scenes(): Promise<void> {
   }
 }
 
+
+/**
+ * أصول ديكور القاهرة (design/proposals/world): واجهات، قطع منفصلة، أرضيات، خلفية.
+ * key: all = حذف الرمادي #E6E6E6 من كل الحواف، top = من الأعلى فقط (الواجهات تتكرر أفقيًا فلا نثقب جانبيها)،
+ * topsides = الأعلى والجانبان (الخلفية: أسفلها ضباب رملي)، none = ملء كامل (بلاطات)
+ */
+const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number]> = [
+  ['facade-1', 'top', 0.84],
+  ['facade-2', 'top', 0.84],
+  ['facade-3', 'top', 0.84],
+  ['facade-4', 'top', 0.84],
+  ['balcony-soldiers', 'all', 0.88],
+  ['awning-red', 'all', 0.88],
+  ['awning-teal', 'all', 0.88],
+  ['lantern-set', 'all', 0.88],
+  ['copper-stall', 'all', 0.88],
+  ['cart-new', 'all', 0.88],
+  ['ground-cobble', 'none', 0.86],
+  ['sidewalk-stone', 'none', 0.86],
+  ['backdrop-citadel', 'topsides', 0.86],
+]
+
+async function world(): Promise<void> {
+  const only = new URLSearchParams(location.search).get('only')?.split(',')
+  for (const [name, key, q] of WORLD) {
+    if (only && !only.includes(name)) continue
+    const bmp = await createImageBitmap(await (await fetch(`/assets/world-src/${name}.png`)).blob())
+    const w = bmp.width
+    const h = bmp.height
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(bmp, 0, 0)
+    if (key !== 'none') {
+      const img = ctx.getImageData(0, 0, w, h)
+      const d = img.data
+      // إطار بكسلين يُعامل خلفية (حسب key) فتُلتقط حافة التصغير الباهتة
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const top = y < 2
+          const side = x < 2 || x >= w - 2
+          const bottom = y >= h - 2
+          const force = key === 'all' ? top || side || bottom : key === 'top' ? top : top || side
+          if (force) {
+            const i = (y * w + x) * 4
+            d[i] = d[i + 1] = d[i + 2] = 230
+          }
+        }
+      }
+      const isBg = (i: number): boolean => {
+        const r = d[i]
+        const g = d[i + 1]
+        const b = d[i + 2]
+        if (Math.abs(r - 230) <= 12 && Math.abs(g - 230) <= 12 && Math.abs(b - 230) <= 12) return true
+        return Math.max(r, g, b) - Math.min(r, g, b) <= 7 && Math.abs((r + g + b) / 3 - 230) <= 40
+      }
+      const bg = new Uint8Array(w * h)
+      const stack: number[] = []
+      const push = (x: number, y: number): void => {
+        if (x < 0 || y < 0 || x >= w || y >= h) return
+        const p = y * w + x
+        if (bg[p] || !isBg(p * 4)) return
+        bg[p] = 1
+        stack.push(p)
+      }
+      for (let x = 0; x < w; x++) {
+        push(x, 0)
+        if (key === 'all') push(x, h - 1)
+      }
+      if (key !== 'top') {
+        for (let y = 0; y < h; y++) {
+          push(0, y)
+          push(w - 1, y)
+        }
+      }
+      while (stack.length) {
+        const p = stack.pop()!
+        const x = p % w
+        const y = (p - x) / w
+        push(x + 1, y)
+        push(x - 1, y)
+        push(x, y + 1)
+        push(x, y - 1)
+      }
+      // نأكل بكسلين من حافة الجسم (ممزوجة برمادي الخلفية) ثم نخفف تدريجيًا
+      let dist = new Uint8Array(w * h)
+      for (let p = 0; p < w * h; p++) dist[p] = bg[p] ? 0 : 255
+      for (let pass = 1; pass <= 4; pass++) {
+        const next = dist.slice()
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const p = y * w + x
+            if (dist[p] !== 255) continue
+            if (dist[p - 1] === pass - 1 || dist[p + 1] === pass - 1 || dist[p - w] === pass - 1 || dist[p + w] === pass - 1) next[p] = pass
+          }
+        }
+        dist = next
+      }
+      // الواجهات: لا نأكل الحواف الجانبية (تتكرر أفقيًا)، والبقية نأكل بكسلين
+      const edgeAlpha = key === 'top' ? [0, 0.6, 1, 1, 1] : [0, 0, 0.5, 0.85, 1]
+      for (let p = 0; p < w * h; p++) {
+        const k = dist[p]
+        if (k === 255) continue
+        d[p * 4 + 3] = Math.round((edgeAlpha[k] ?? 1) * 255)
+      }
+      ctx.putImageData(img, 0, 0)
+    }
+    const webp: Blob = await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('toBlob'))), 'image/webp', q))
+    await save(`assets/world/${name}.webp`, webp)
+    log(`${name}: ${w}x${h} -> ${(webp.size / 1024).toFixed(0)}KB`)
+  }
+}
 // [اسم, معدل العينات في الثانية, أقصى مدة بالثواني (0 = كاملة)]
 const ANIMS: Array<[string, number, number]> = [
   ['run', 30, 0],
@@ -224,6 +337,7 @@ try {
   if (jobs.includes('images')) await images()
   if (jobs.includes('anims')) await anims()
   if (jobs.includes('scenes')) await scenes()
+  if (jobs.includes('world')) await world()
   log('تم.')
 } catch (e) {
   log('خطأ: ' + String(e))

@@ -63,6 +63,7 @@ export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
 export const MAX_LIVES = 3
 
 const LANES = [-2, 0, 2]
+const WHITE = new THREE.Color(0xffffff)
 // العوائق تظهر أبعد بنحو 3 ثوانٍ من السرعة الحالية (كانت 110): مسافة الظهور وكثافة الضباب وقبة السماء مرتبطة ببعضها
 const SPAWN_Z = -155
 const DESPAWN_Z = 14
@@ -198,21 +199,26 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 const loader = new THREE.TextureLoader()
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
-function spriteMaterial(file: string): THREE.SpriteMaterial {
-  let m = spriteMaterials.get(file)
+// ملفات world/… في assets/world وغيرها في assets/cairo
+const assetUrl = (file: string): string => (file.startsWith('world/') ? `/assets/${file}` : `/assets/cairo/${file}`)
+
+// soft: شفافية ناعمة تحفظ الظل الملامس للأرض المرسوم داخل الصورة (بدل قص ألفا الحافة)
+function spriteMaterial(file: string, soft = false): THREE.SpriteMaterial {
+  const key = file + (soft ? '#soft' : '')
+  let m = spriteMaterials.get(key)
   if (!m) {
-    const tex = loader.load(`/assets/cairo/${file}`)
+    const tex = loader.load(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 4
-    m = new THREE.SpriteMaterial({ map: tex, alphaTest: 0.35, transparent: false })
-    spriteMaterials.set(file, m)
+    m = new THREE.SpriteMaterial({ map: tex, alphaTest: soft ? 0.03 : 0.35, transparent: soft, depthWrite: !soft })
+    spriteMaterials.set(key, m)
   }
   return m
 }
 
 // size: ضلع المربع في العالم. bottom: نسبة الفراغ تحت العنصر داخل الصورة (لتلامس الأرض)
-function sprite(file: string, size: number, bottom = 0, sizeY = size): THREE.Sprite {
-  const s = new THREE.Sprite(spriteMaterial(file))
+function sprite(file: string, size: number, bottom = 0, sizeY = size, soft = false): THREE.Sprite {
+  const s = new THREE.Sprite(spriteMaterial(file, soft))
   s.scale.set(size, sizeY, 1)
   s.center.set(0.5, bottom)
   return s
@@ -282,37 +288,77 @@ const facadeMaterials = new Map<string, THREE.MeshBasicMaterial>()
 function facadeMaterial(file: string): THREE.MeshBasicMaterial {
   let m = facadeMaterials.get(file)
   if (!m) {
-    const tex = loader.load(`/assets/cairo/${file}`)
+    const tex = loader.load(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
-    tex.anisotropy = 4
+    tex.anisotropy = 8
     m = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 })
     facadeMaterials.set(file, m)
   }
   return m
 }
 
+// ظل ناعم ملامس للأرض (إهليلج متدرج) تحت العناصر
+let shadowTex: THREE.CanvasTexture | null = null
+function shadowTexture(): THREE.CanvasTexture {
+  if (!shadowTex) {
+    const c = document.createElement('canvas')
+    c.width = c.height = 128
+    const ctx = c.getContext('2d')!
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
+    g.addColorStop(0, 'rgba(30,15,5,0.75)')
+    g.addColorStop(0.55, 'rgba(30,15,5,0.38)')
+    g.addColorStop(1, 'rgba(30,15,5,0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 128, 128)
+    shadowTex = new THREE.CanvasTexture(c)
+  }
+  return shadowTex
+}
+const shadowGeometry = new THREE.PlaneGeometry(1, 1)
+function buildShadow(w: number, d: number, y = 0.04, opacity = 0.8): THREE.Mesh {
+  const m = new THREE.Mesh(
+    shadowGeometry,
+    new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false, opacity }),
+  )
+  m.rotation.x = -Math.PI / 2
+  m.scale.set(w, d, 1)
+  m.position.y = y
+  return m
+}
+
 function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   const g = new THREE.Group()
   if (kind === 'crate') {
+    g.add(buildShadow(1.9, 1.3))
     g.add(sprite('cairo-crate.webp', 1.35, 0.082))
   } else if (kind === 'cart') {
-    g.add(sprite('cairo-cart.webp', 2.37, 0.078))
+    // عربة المرجع الجديدة بظلها المرسوم تحتها (نسبة الصورة 1.5:1)
+    g.add(sprite('world/cart-new.webp', 2.7, 0.06, 1.8, true))
   } else {
-    // المظلة مستطيلة في الصورة، فنمططها رأسيًا ليتسع الانزلاق تحتها (الفتحة حوالي 0.9)
-    g.add(sprite('cairo-awning.webp', 2.2, 0.008, 3.1))
+    // المظلة بقوائمها: ارتفاعها يترك فتحة انزلاق حوالي 0.9 تحتها
+    g.add(buildShadow(2.6, 1.0))
+    g.add(sprite(`world/awning-${Math.random() < 0.5 ? 'red' : 'teal'}.webp`, 2.5, 0.01, 1.25))
   }
   return g
 }
 
 function buildProp(file: string): THREE.Object3D {
   const g = new THREE.Group()
-  g.add(sprite(file, file === 'cairo-palm.webp' ? 2.6 : 2.4, 0.008))
+  if (file === 'world/copper-stall.webp') {
+    g.add(buildShadow(3.2, 1.2))
+    g.add(sprite(file, 2.9, 0.03, 1.95, true))
+  } else {
+    g.add(buildShadow(1.8, 1.0))
+    g.add(sprite(file, file === 'cairo-palm.webp' ? 2.6 : 2.4, 0.008))
+  }
   return g
 }
 
 function buildCoin(): THREE.Object3D {
   const g = new THREE.Group()
   g.add(sprite('coin.webp', 0.95))
+  // ظل صغير على الأرض أسفل العملة المرفوعة (ارتفاعها 1.1)
+  g.add(buildShadow(0.7, 0.5, -1.07, 0.55))
   return g
 }
 
@@ -601,8 +647,8 @@ export class Game {
     const [sky, fog, ground, sidewalk] = this.envCurrent
     ;(this.scene.background as THREE.Color).copy(sky)
     ;(this.scene.fog as THREE.Fog).color.copy(fog)
-    this.groundMat.color.copy(ground)
-    this.sidewalkMat.color.copy(sidewalk)
+    this.groundMat.color.copy(ground).lerp(WHITE, 0.78)
+    this.sidewalkMat.color.copy(sidewalk).lerp(WHITE, 0.78)
     this.applySkyColors()
   }
 
@@ -745,7 +791,43 @@ export class Game {
   }
 
   // ---------- العالم ----------
+  // نسيج أرضية متكرر (يتحرك بإزاحة الإحداثيات مع سرعة العالم): tile = طول البلاطة بوحدات العالم
+  private tileTexture(file: string, tile: number, width: number): THREE.Texture {
+    const tex = loader.load(assetUrl(file))
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+    tex.anisotropy = 8
+    tex.repeat.set(width / tile, 320 / tile)
+    return tex
+  }
+  private scrolls: Array<{ tex: THREE.Texture; tile: number }> = []
+  private backdrop: THREE.Mesh | null = null
+  private playerShadow = buildShadow(1.4, 1.0, 0.05, 0.9)
+
   private buildWorld(): void {
+    // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة
+    const groundTex = this.tileTexture('world/ground-cobble.webp', 4.2, 7.2)
+    this.groundMat.map = groundTex
+    this.groundMat.needsUpdate = true
+    this.scrolls.push({ tex: groundTex, tile: 4.2 })
+    const walkTex = this.tileTexture('world/sidewalk-stone.webp', 3.4, 3.4)
+    this.sidewalkMat.map = walkTex
+    this.sidewalkMat.needsUpdate = true
+    this.scrolls.push({ tex: walkTex, tile: 3.4 })
+
+    // خلفية آخر الشارع: مسجد وقلعة ثابتان بعيدًا (بعيدان جدًا فلا يتحركان)، بدون ضباب لأن أسفلها يتلاشى بلون الضباب
+    const bdTex = loader.load('/assets/world/backdrop-citadel.webp')
+    bdTex.colorSpace = THREE.SRGBColorSpace
+    const bd = new THREE.Mesh(
+      new THREE.PlaneGeometry(200, 100),
+      new THREE.MeshBasicMaterial({ map: bdTex, transparent: true, fog: false, depthWrite: false }),
+    )
+    bd.position.set(0, 47, -198)
+    bd.renderOrder = -1
+    this.scene.add(bd)
+    this.backdrop = bd
+    this.scene.add(this.playerShadow)
+
     const ground = new THREE.Mesh(box, this.groundMat)
     ground.scale.set(7.2, 0.2, 320)
     ground.position.set(0, -0.1, -90)
@@ -767,7 +849,7 @@ export class Game {
     // نخل وطاولات أواني على الرصيفين
     for (let i = 0; i < PROP_COUNT; i++) {
       for (const side of [-1, 1]) {
-        const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'cairo-jars-stall.webp' : 'cairo-palm.webp'
+        const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'world/copper-stall.webp' : 'cairo-palm.webp'
         const prop = buildProp(file)
         prop.position.set(side * 4.7, 0.1, 32 - i * 14)
         this.scene.add(prop)
@@ -775,13 +857,19 @@ export class Game {
       }
     }
     // واجهات مباني مستوية على جانبي الشارع، تواجه المسار (المنظور تأتي به الكاميرا)
-    const facades = ['cairo-facade-a.webp', 'cairo-facade-b.webp', 'cairo-facade-c.webp']
+    const facades = ['world/facade-1.webp', 'world/facade-2.webp', 'world/facade-3.webp', 'world/facade-4.webp']
     for (let i = 0; i < FACADE_COUNT; i++) {
       for (const side of [-1, 1]) {
-        const file = facades[(i * 2 + (side > 0 ? 1 : 0)) % facades.length]
+        const file = facades[(i * 3 + (side > 0 ? 1 : 0) * 2 + (i >> 2)) % facades.length]
         const plane = new THREE.Mesh(facadeGeometry, facadeMaterial(file))
         plane.position.set(side * 6.4, FACADE_SIZE / 2 + 0.2, FACADE_START_Z - i * FACADE_SIZE)
         plane.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2
+        // بلكونة الجنود والعلم على بعض مباني الجانب الأيمن (تُرسم فوق الواجهة وتواجه الكاميرا)
+        if (side > 0 && i % 6 === 2) {
+          const balcony = sprite('world/balcony-soldiers.webp', 4.6, 0, 3.07, true)
+          balcony.position.set(-1.4, -0.6, 0.5)
+          plane.add(balcony)
+        }
         this.scene.add(plane)
         this.scenery.push(plane)
       }
@@ -1047,6 +1135,11 @@ export class Game {
     }
     if (this.invuln > 0) this.invuln -= dt
     this.player.root.position.x = this.x
+    // ظل المدرس يبقى على الأرض ويصغر كلما ارتفع في القفز
+    const lift = 1 / (1 + this.y * 0.6)
+    this.playerShadow.position.set(this.x, 0.05, 0.1)
+    this.playerShadow.scale.set(1.4 * lift, 1.0 * lift, 1)
+    this.playerShadow.visible = this.phase === 'running' || this.phase === 'countdown' || this.phase === 'question'
     this.player.root.position.y = this.y + this.hang + 0.1 * Math.abs(Math.sin(this.bumpPulse() * Math.PI * 2))
     this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
     // الدرع يومض في آخر ثانيتين
@@ -1354,6 +1447,8 @@ export class Game {
 
   private moveWorld(speed: number, dt: number): void {
     const dz = speed * dt
+    for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
+    if (this.backdrop) this.backdrop.visible = this.worldIndex === 0
     for (const o of this.obstacles) o.mesh.position.z += dz
     for (const c of this.coinsList) {
       c.mesh.position.z += dz
