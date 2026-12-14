@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 // شخصية محمّلة من Mixamo (FBX بهيكل عظمي) وملوّنة وقت التحميل بإسقاط صور التصميم المعتمدة
 // (أمام وخلف) كألوان رؤوس. الخطوات: تحميل، تلوين، ثم تشغيل حركات (جري، وقوف...) بنفس الهيكل.
@@ -43,6 +44,19 @@ export interface MixamoOptions {
    * src: قصاصة من الصورة الأمامية الأصلية، offset: موضع القصاصة داخل الصورة الأصلية بالبكسل،
    * figureBox: حدود الشخصية في الصورة الأصلية [minX, minY, maxX, maxY] (نفس التي يستخدمها الإسقاط).
    */
+  /** رأس منفصل عالي الدقة يحل محل رأس الجسم (له الأولوية على face) */
+  head?: {
+    model: string
+    front: string
+    back: string
+    left: string
+    right: string
+    /** تعديل المقاس (نسبة) والإزاحة بوحدات الشبكة الأصلية */
+    scale?: number
+    offset?: [number, number, number]
+    /** نسبة من ارتفاع الرأس القديم فوق قاعدته يبدأ منها إخفاء مثلثاته (افتراضيًا 0.1) */
+    hideFrom?: number
+  }
   face?: { src: string; offset: [number, number]; figureBox: [number, number, number, number] }
 }
 
@@ -185,6 +199,151 @@ async function buildFaceDecal(
   overlay.bindMode = mesh.bindMode
   overlay.bind(mesh.skeleton, mesh.bindMatrix)
   fbx.updateMatrixWorld(true)
+}
+
+/**
+ * يستبدل رأس الجسم المتولد برأس منفصل عالي الدقة (GLB) مولّد من صور الرأس الأربع، ويثبّته على عظمة الرأس.
+ * اللون: إسقاط متعامد للصور الأربع (أمام/خلف/يمين/يسار) داخل الـshader بوزن اتجاه السطح،
+ * بنفس مقياس الصور (الرأس بارتفاع 1362 من 1536 بكسل، يبدأ من الصف 12، والمركز في منتصف الصورة).
+ */
+async function attachHead(
+  fbx: THREE.Object3D,
+  mesh: THREE.SkinnedMesh,
+  head: NonNullable<MixamoOptions['head']>,
+): Promise<void> {
+  const geo = mesh.geometry
+  const skinIndex = geo.attributes.skinIndex
+  const skinWeight = geo.attributes.skinWeight
+  const pos = geo.attributes.position
+  const headBone = mesh.skeleton.bones.find((b) => b.name === 'mixamorigHead')
+  if (!skinIndex || !skinWeight || !headBone || !mesh.parent) return
+  const headIdx = mesh.skeleton.bones.indexOf(headBone)
+
+  const hw = new Float32Array(pos.count)
+  const old = new THREE.Box3()
+  const v = new THREE.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    let w = 0
+    for (let k = 0; k < 4; k++) if (skinIndex.getComponent(i, k) === headIdx) w += skinWeight.getComponent(i, k)
+    hw[i] = w
+    if (w > 0.5) old.expandByPoint(v.fromBufferAttribute(pos, i))
+  }
+  if (old.isEmpty()) return
+
+  const gltf = await new GLTFLoader().loadAsync(head.model)
+  let src: THREE.Mesh | undefined
+  gltf.scene.traverse((o) => {
+    if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
+  })
+  if (!src) return
+  const g = src.geometry.clone()
+  g.deleteAttribute('color')
+  if (!g.attributes.normal) g.computeVertexNormals()
+  g.computeBoundingBox()
+  const gb = g.boundingBox!
+  const gs = gb.getSize(new THREE.Vector3())
+  const gc = gb.getCenter(new THREE.Vector3())
+
+  const loader = new THREE.TextureLoader()
+  const load = async (url: string): Promise<THREE.Texture> => {
+    const t = await loader.loadAsync(url)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    return t
+  }
+  const [tF, tB, tL, tR] = await Promise.all([load(head.front), load(head.back), load(head.left), load(head.right)])
+
+  const px = 1362 / gs.y // بكسل الصورة (من 1536) لكل وحدة مجسم
+  const k = px / 1536
+  const uniforms = {
+    tF: { value: tF },
+    tB: { value: tB },
+    tL: { value: tL },
+    tR: { value: tR },
+    uC: { value: new THREE.Vector3(gc.x, gb.max.y, gc.z) },
+    uK: { value: k },
+  }
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff })
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms)
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position;\nvHN = normal;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vHP;
+varying vec3 vHN;
+uniform sampler2D tF; uniform sampler2D tB; uniform sampler2D tL; uniform sampler2D tR;
+uniform vec3 uC; uniform float uK;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `{
+  vec3 n = normalize(vHN);
+  float vy = 1.0 - (12.0 / 1536.0 + (uC.y - vHP.y) * uK);
+  float dx = (vHP.x - uC.x) * uK;
+  float dz = (vHP.z - uC.z) * uK;
+  vec3 cf = texture2D(tF, vec2(0.5 + dx, vy)).rgb;
+  vec3 cb = texture2D(tB, vec2(0.5 - dx, vy)).rgb;
+  vec3 cl = texture2D(tL, vec2(0.5 - dz, vy)).rgb;
+  vec3 cr = texture2D(tR, vec2(0.5 + dz, vy)).rgb;
+  float wf = pow(max(n.z, 0.0), 4.0);
+  float wb = pow(max(-n.z, 0.0), 4.0);
+  float wl = pow(max(n.x, 0.0), 4.0);
+  float wr = pow(max(-n.x, 0.0), 4.0);
+  // العينات التي تقع على خلفية الصورة الرمادية (#E6E6E6) لا تُحتسب (الأسطح العلوية والحواف الحادة)
+  vec3 bg = vec3(0.791);
+  wf *= smoothstep(0.04, 0.14, distance(cf, bg));
+  wb *= smoothstep(0.04, 0.14, distance(cb, bg));
+  wl *= smoothstep(0.04, 0.14, distance(cl, bg));
+  wr *= smoothstep(0.04, 0.14, distance(cr, bg));
+  float ws = wf + wb + wl + wr;
+  vec3 mixed = (cf * wf + cb * wb + cl * wl + cr * wr) / max(ws, 1e-4);
+  diffuseColor.rgb *= mix(vec3(0.045, 0.03, 0.028), mixed, smoothstep(0.0005, 0.02, ws));
+}`,
+      )
+  }
+  const headMesh = new THREE.Mesh(g, mat)
+  headMesh.name = 'head-hd'
+  headMesh.frustumCulled = false
+
+  // المقاس والموضع: عرض الرأس الجديد = عرض القديم، والقمة عند قمة القديم، والمركز أفقيًا
+  const oc = old.getCenter(new THREE.Vector3())
+  const os = old.getSize(new THREE.Vector3())
+  const s = (os.x / gs.x) * (head.scale ?? 1)
+  headMesh.scale.setScalar(s)
+  headMesh.position.set(
+    oc.x - gc.x * s + (head.offset?.[0] ?? 0),
+    old.max.y - gb.max.y * s + (head.offset?.[1] ?? 0),
+    oc.z - gc.z * s + (head.offset?.[2] ?? 0),
+  )
+  headMesh.updateMatrix()
+  headMesh.matrix.premultiply(mesh.matrix)
+  headMesh.matrix.decompose(headMesh.position, headMesh.quaternion, headMesh.scale)
+  mesh.parent.add(headMesh)
+  fbx.updateMatrixWorld(true)
+  headBone.attach(headMesh)
+
+  // نخفي مثلثات الرأس القديمة (كلها بوزن رأس عالٍ)
+  const index = geo.index
+  const hideFrom = head.hideFrom ?? -0.12
+  const total = index ? index.count : pos.count
+  const at = (n: number): number => (index ? index.getX(n) : n)
+  const keep: number[] = []
+  for (let t = 0; t < total; t += 3) {
+    const a = at(t)
+    const b = at(t + 1)
+    const c = at(t + 2)
+    // كل ما فوق قاعدة الرأس القديم (بالموضع، فبعض مثلثات الوجه أوزانها موزعة على الرقبة)
+    const inHead = [a, b, c].some(
+      (i) => pos.getY(i) > old.min.y + os.y * hideFrom && Math.abs(pos.getX(i) - oc.x) < os.x * 0.75,
+    )
+    if (inHead) continue
+    keep.push(a, b, c)
+  }
+  geo.setIndex(keep) // الشبكة الأصلية بلا فهرس أحيانًا؛ نعطيها فهرسًا بالمثلثات المتبقية فقط
 }
 
 interface FigureImage {
@@ -454,7 +613,15 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     m.frustumCulled = false
   }
 
-  if (opts.face && meshes.length) {
+  if (opts.head && meshes.length) {
+    try {
+      await attachHead(fbx, meshes[0], opts.head)
+    } catch (e) {
+      console.warn('hd head failed, keeping the original head', e)
+      opts.head = undefined
+    }
+  }
+  if (opts.face && !opts.head && meshes.length) {
     try {
       await buildFaceDecal(fbx, meshes[0], opts.face)
     } catch (e) {

@@ -32,12 +32,18 @@ const IMAGES: Array<[string, number]> = [
   ['models/teacher/front', 0.92],
   ['models/teacher/back', 0.92],
   ['models/teacher/face', 0.93],
+  ['models/teacher/head-front', 0.9],
+  ['models/teacher/head-back', 0.9],
+  ['models/teacher/head-left', 0.9],
+  ['models/teacher/head-right', 0.9],
 ]
 
 async function images(): Promise<void> {
   let before = 0
   let after = 0
+  const only = new URLSearchParams(location.search).get('only') ?? ''
   for (const [name, q] of IMAGES) {
+    if (only && !name.startsWith(only)) continue
     const res = await fetch(`/assets/${name}.png`)
     const buf = await res.blob()
     before += buf.size

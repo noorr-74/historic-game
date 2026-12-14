@@ -449,6 +449,13 @@ export class Game {
       frontImage: `${base}assets/models/teacher/front.webp`,
       backImage: `${base}assets/models/teacher/back.webp`,
       face: { src: `${base}assets/models/teacher/face.webp`, offset: [312, 0], figureBox: [50, 32, 972, 1502] },
+      head: {
+        model: `${base}assets/models/teacher/head.glb`,
+        front: `${base}assets/models/teacher/head-front.webp`,
+        back: `${base}assets/models/teacher/head-back.webp`,
+        left: `${base}assets/models/teacher/head-left.webp`,
+        right: `${base}assets/models/teacher/head-right.webp`,
+      },
       height: 2.15,
     })
       .then((m) => {

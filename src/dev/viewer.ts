@@ -85,6 +85,18 @@ try {
         offset: [312, 0],
         figureBox: charName === 'ali' ? [28, 32, 996, 1502] : [50, 32, 972, 1502],
       },
+      head:
+        charName === 'teacher' && params.get('hd') !== '0'
+          ? {
+              model: '/assets/models/teacher/head.glb',
+              front: '/assets/models/teacher/head-front.webp',
+              back: '/assets/models/teacher/head-back.webp',
+              left: '/assets/models/teacher/head-left.webp',
+              right: '/assets/models/teacher/head-right.webp',
+              scale: Number(params.get('hs') ?? 1),
+              offset: [Number(params.get('hx') ?? 0), Number(params.get('hy') ?? 0), Number(params.get('hz') ?? 0)],
+            }
+          : undefined,
       height: 2,
     })
     const playName = params.get('play') ?? 'run'

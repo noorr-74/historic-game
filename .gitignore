@@ -5,3 +5,5 @@ dist/
 !.env.example
 *.local
 teacher photos/
+design/proposals/models/teacher-head-out/
+design/proposals/models/*-head-hi.glb
