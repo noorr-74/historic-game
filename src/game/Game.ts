@@ -61,7 +61,8 @@ export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
 export const MAX_LIVES = 3
 
 const LANES = [-2, 0, 2]
-const SPAWN_Z = -110
+// العوائق تظهر أبعد بنحو 3 ثوانٍ من السرعة الحالية (كانت 110): مسافة الظهور وكثافة الضباب وقبة السماء مرتبطة ببعضها
+const SPAWN_Z = -155
 const DESPAWN_Z = 14
 const ROW_GAP = 13
 const BASE_SPEED = 15
@@ -262,11 +263,11 @@ function cloudTexture(seed: number): THREE.CanvasTexture {
 
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
-const FACADE_COUNT = 15
+const FACADE_COUNT = 19
 // الشارع يمتد خلف اللاعب أيضًا ليظهر عند دوران الكاميرا في لقطة الإمساك
 const FACADE_START_Z = 42
-const PROP_COUNT = 12
-const DASH_COUNT = 29
+const PROP_COUNT = 15
+const DASH_COUNT = 33
 const facadeGeometry = new THREE.PlaneGeometry(FACADE_SIZE, FACADE_SIZE)
 const facadeMaterials = new Map<string, THREE.MeshBasicMaterial>()
 
@@ -319,7 +320,7 @@ function buildQuestionIcon(): THREE.Object3D {
 export class Game {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
-  private camera = new THREE.PerspectiveCamera(70, 0.56, 0.1, 200)
+  private camera = new THREE.PerspectiveCamera(70, 0.56, 0.1, 280)
   private player: Rig = buildTeacher()
   private ali: Rig = buildAli()
   // مراحل ظهور محمد علي: intro (يلوّح بقبضته قبل الانطلاق)، chase (يجري خلفنا ويتخلّف حتى يخرج من الكادر)،
@@ -406,7 +407,7 @@ export class Game {
     container.appendChild(this.renderer.domElement)
 
     this.scene.background = new THREE.Color(0x8fd0ff)
-    this.scene.fog = new THREE.Fog(0xf3dcae, 45, 115)
+    this.scene.fog = new THREE.Fog(0xf3dcae, 60, 175)
     this.scene.add(new THREE.HemisphereLight(0xfff4dc, 0x9a7c5a, 1.5))
     const sun = new THREE.DirectionalLight(0xfff1cf, 1.6)
     sun.position.set(-6, 14, 8)
@@ -626,7 +627,7 @@ export class Game {
           #include <colorspace_fragment>
         }`,
     })
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(150, 32, 16), this.skyMat)
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(215, 32, 16), this.skyMat)
     dome.renderOrder = -10
     this.skyGroup.add(dome)
 
