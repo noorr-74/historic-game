@@ -1,30 +1,12 @@
-# تقرير أمر 009 — صور الجسم واليد اليمنى
+# أمر 010 — فحص تشغيل Blender
 
-أنشأت الملفات الستة التالية في `design/proposals/models/` واستبدلت محتوى `handoff/report.md` فقط. استخدمت مراجع الوقفة والزي المعتمدة، وأخذت بتحديد أمر 009 للساعة على المعصم الأيمن رغم ظهورها على الأيسر في صور الوقفة القديمة.
+| السؤال | الإجابة | أمر الفحص | النتيجة الحرفية أو الملاحظة |
+|---|---|---|---|
+| 1. هل تعمل الطرفية على جهاز المستخدم؟ | نعم | `Get-Location` ثم `$env:COMPUTERNAME` ثم `$env:LOCALAPPDATA` خارج العزل | `C:\Users\PC\Desktop\Historic Game - Claude`<br>`NOORR`<br>`C:\Users\PC\AppData\Local` |
+| 2. هل Blender مثبّت؟ | لا، بحسب المسارات المطلوبة وPATH وسجل الحزم | `Test-Path -LiteralPath $dir` لكل مسار، ثم `Get-Command blender` و`winget list --name Blender --source winget --disable-interactivity` | `C:\Program Files\Blender Foundation => False`<br>`C:\Program Files (x86)\Blender Foundation => False`<br>`C:\Users\PC\AppData\Local\Programs\Blender Foundation => False`<br>`The term 'blender' is not recognized as a name of a cmdlet, function, script file, or executable program.`<br>`No installed package found matching input criteria.`<br>لا يوجد مسار لتشغيل `blender --version`. لم أفحص كل مجلد بحثًا عن نسخة محمولة. |
+| 3. هل الحزمة متاحة وهل يمكن تثبيتها؟ | نعم للحزمة، غير متأكد من صلاحية التثبيت | `winget search BlenderFoundation.Blender` ثم `winget search BlenderFoundation.Blender --source winget --disable-interactivity` | طلب مصدر المتجر `Do you agree to all the source agreements terms?` ثم `0x8a150042 : Error reading input in prompt`. لم أقبل الشروط. أعاد مصدر winget وحده النتائج التالية<br>`blender BlenderFoundation.Blender         5.3.1`<br>`blender BlenderFoundation.Blender.LTS.4.2 4.2.16`<br>`blender BlenderFoundation.Blender.LTS.4.5 4.5.10`<br>هذه إصدارات متاحة في الفهرس. لم أنزّل المثبّت أو أشغّله. |
+| 4. هل يوجد Python حقيقي وهل يعمل bpy؟ | لا عبر الأوامر المتاحة | `where.exe python` ثم `python --version` ثم `python -B -c "import bpy; print(len(bpy.context.scene.objects))"` | `C:\Users\PC\AppData\Local\Microsoft\WindowsApps\python.exe`<br>أعاد الأمران الأخيران الرسالة نفسها ورمز الخروج `9009`<br>`Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases.`<br>لم يبدأ المفسر، فلم يُختبر الاستيراد فعليًا ولم يُقَس عدد الأجسام. لا يوجد Blender لتشغيل Python المدمج في الخلفية. |
+| 5. هل يمكن تقييم الصور ورندر لقطة؟ | نعم للمعاينة، لا للرندر حاليًا | `$pic=[Drawing.Image]::FromFile((Resolve-Path 'design/proposals/models/teacher-hand-front.png').Path)` ثم `"$($pic.Width)x$($pic.Height)"` و`$pic.GetThumbnailImage(256,256,$null,[IntPtr]::Zero)` | `1536x1536`<br>عرضت المعاينة في الذاكرة ورأيت كفًا بخمسة أصابع متباعدة وإبهامًا يمين الصورة ومشبك ساعة أسود على خلفية رمادية. يمكنني فحص صورة رندر بالطريقة نفسها. لم أنفذ رندر Blender. |
+| 6. هل توجد قيود؟ | نعم | `"Elevated => $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"` وفحوص الشبكة في البند 3 | `Elevated => False`<br>الجلسة دون صلاحيات مسؤول. مسار LOCALAPPDATA داخل العزل مختلف، فأعدت الفحص خارجه. الشبكة والكتابة خارج نطاق الجلسة تخضعان للمراجعة. نجح البحث وحده في مصدر winget. التثبيت يحتاج إذنًا منفصلًا عن أمر الفحص وقد يطلب Windows موافقة مسؤول. مهلة الانتظار الأولية المعتادة 10 ثوانٍ ويمكن متابعة عملية أطول. لم أختبر حدًا أقصى لحجم الملفات أو زمن الرندر. |
 
-## قياسات ملفات PNG بعد الحفظ
-
-| الملف | الأبعاد | ارتفاع الجزء الظاهر بالبكسل | أول صف | آخر صف |
-|---|---|---:|---:|---:|
-| teacher-body-front.png | 2048×3072 | 2600 | 236 | 2835 |
-| teacher-body-back.png | 2048×3072 | 2600 | 236 | 2835 |
-| teacher-body-left.png | 2048×3072 | 2600 | 236 | 2835 |
-| teacher-body-right.png | 2048×3072 | 2600 | 236 | 2835 |
-| teacher-hand-front.png | 1536×1536 | 1440 | 48 | 1487 |
-| teacher-hand-back.png | 1536×1536 | 1440 | 48 | 1487 |
-
-أعدت فتح كل ملف وفككت بياناته وتحققت من مطابقته للبكسلات قبل الحفظ. الأركان الأربعة في كل ملف تطابق #E6E6E6 بألفا 255. قست الارتفاع من أول صف مختلف عن الخلفية حتى آخر صف شاملًا الطرفين، بالعد من الصفر. فرق الارتفاع وخط أسفل الحذاء بين الزوايا الأربع صفر بكسل. ارتفاع اليد يشمل الجزء الظاهر من الساعد.
-
-## المراجعة البصرية
-
-- الرقبة ظاهرة دون الرأس. أمام الصديري الكحلي أربعة أزرار نحاسية وجيبان، وفي كل جانب يظهر زران وجيب واحد. الظهر سادة مع خطوط الخياطة. القميص بيج بياقة فاتحة وأكمام مطوية، والبنطلون بني داكن واسع والحذاء بني.
-- عقدة الحزام وطرفاه بشراشيب ذهبية والساعة على يمين الشخصية. تظهر يسار الإطار أماميًا ويمينه خلفيًا، وتظهر في الجانب المتجه لليمين وتختفي خلف الجسم في الجانب المتجه لليسار.
-- يظهر مشبك السوار مع باطن الكف والشاشة السوداء مع ظهر اليد. الأصابع الخمسة واضحة ومتباعدة في الصورتين، مع فروق بسيطة في المسافات وشكل الإبهام.
-- راجعت الحواف بمعاينات مؤقتة على السماوي والبني بعد عزل الرمادي. لم ألاحظ هالة ملونة أو بقعًا منفصلة في المعاينات.
-
-## حدود المطابقة
-
-- التوليد الأصلي للجسم 1024×1536 ولليد 1254×1254. كبّرت الصور مع الحفاظ على نسب كل لقطة ووحّدت الإطار والخلفية. التفاصيل الأصلية محدودة بدقة التوليد.
-- المسقط المتعامد وزاوية الذراعين تقريبيان. عرض الوقفة من أطراف الأصابع 1758 بكسل أماميًا و1962 خلفيًا، بزيادة 11.6% تقريبًا في الخلف. تختلف أيضًا مواضع الأصابع وثنيات البنطلون وميل طرفي الحزام قليلًا. يلزم مراعاة فرق امتداد الذراعين عند إسقاط اللون. في الجانبين يتراكب الطرفان القريب والبعيد.
-- بقي تظليل خفيف في الطيات وحول الأزرار والعقدة مع اختلاف بسيط في وضوح نسيج القماش. لا أضمن لونًا خاليًا تمامًا من أثر الإضاءة. لم أختبر الإسقاط على المجسم أو النتيجة داخل اللعبة.
-
+أستطيع تشغيل Blender آليًا: بشرط توفير نسخة قابلة للتشغيل والسماح بتنفيذها في الخلفية. لم يُختبر التشغيل بعد.
