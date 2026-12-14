@@ -115,7 +115,7 @@ body {
 }
 @keyframes dim-in { from { opacity: 0; } to { opacity: 1; } }
 .catch-card {
-  position: absolute; left: 50%; top: 54%; width: 118%; max-width: 760px; pointer-events: none;
+  position: absolute; left: 50%; top: 48%; width: 92%; max-width: 620px; pointer-events: none;
   transform: translate(-50%, -50%);
   filter: drop-shadow(0 14px 24px #000a);
   /* حافة القص السفلية في صور اللقطات القريبة تتلاشى بدل أن تظهر خطًا مستقيمًا */
@@ -124,7 +124,7 @@ body {
   animation: card-in 0.3s ease-out both, card-zoom 1.8s linear both;
 }
 @keyframes card-in { from { opacity: 0; transform: translate(-50%, -46%) scale(0.86); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-@keyframes card-zoom { from { scale: 1; } to { scale: 1.07; } }
+@keyframes card-zoom { from { scale: 1; } to { scale: 1.04; } }
 
 /* فقاعات حوار لقطة الإمساك */
 .bubble {
@@ -136,9 +136,9 @@ body {
   content: ''; position: absolute; width: 18px; height: 18px; background: #fffdf5;
   transform: rotate(45deg); border-radius: 3px;
 }
-.bubble-ali { left: 4%; top: 12%; }
+.bubble-ali { left: 4%; top: 13%; }
 .bubble-ali::after { left: 28px; bottom: -8px; }
-.bubble-teacher { right: 4%; top: 76%; }
+.bubble-teacher { right: 4%; top: 72%; }
 .bubble-teacher::after { right: 34px; top: -8px; }
 @keyframes bubble-pop { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
 /* هزّة خفيفة للصورة وقت الإمساك */
