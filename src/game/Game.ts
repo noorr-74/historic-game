@@ -439,7 +439,8 @@ export class Game {
       .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
       .finally(() => this.modelDone())
     loadMixamoCharacter({
-      model: `${base}assets/models/teacher/teacher.fbx`,
+      model: `${base}assets/models/teacher/teacher-uv.fbx`,
+      uvTexture: `${base}assets/models/teacher/body-uv.webp`,
       animations: {
         run: `${base}assets/models/anims/run.json`,
         idle: `${base}assets/models/anims/idle.json`,

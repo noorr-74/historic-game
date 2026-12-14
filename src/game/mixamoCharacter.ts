@@ -45,6 +45,8 @@ export interface MixamoOptions {
    * src: قصاصة من الصورة الأمامية الأصلية، offset: موضع القصاصة داخل الصورة الأصلية بالبكسل،
    * figureBox: حدود الشخصية في الصورة الأصلية [minX, minY, maxX, maxY] (نفس التي يستخدمها الإسقاط).
    */
+  /** نسيج مخبوز بخرائط UV (يتطلب FBX بالـUV): يلغي ألوان الرؤوس وإسقاط الجسم */
+  uvTexture?: string
   /** صورتا جسم عاليتا الدقة (أمام/خلف) تُسقطان كنسيج بدل ألوان الرؤوس */
   body?: { front: string; back: string; feet: number; scaleH: number; aspect: number }
   /** يد مفصّلة (يمنى) تحل محل كتلتي اليدين؛ تُعكس لليسرى */
@@ -852,11 +854,21 @@ const PINGPONG = new Set(['idle', 'angry', 'ali-angry'])
 
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
   const loader = new FBXLoader()
-  const [fbx, front, back] = await Promise.all([
+  const [fbx, front, back, uvTex] = await Promise.all([
     loader.loadAsync(opts.model),
     loadFigureImage(opts.frontImage),
     loadFigureImage(opts.backImage),
+    opts.uvTexture
+      ? new THREE.TextureLoader().loadAsync(opts.uvTexture).catch((e) => {
+          console.warn('uv texture failed, falling back to vertex colours', e)
+          return null
+        })
+      : Promise.resolve(null),
   ])
+  if (uvTex) {
+    uvTex.colorSpace = THREE.SRGBColorSpace
+    uvTex.anisotropy = 4
+  }
 
   const meshes: THREE.SkinnedMesh[] = []
   fbx.traverse((o) => {
@@ -864,13 +876,17 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
   })
   for (const m of meshes) {
     isolateArms(fbx, m)
-    bakeColors(m.geometry, front, back)
     // الوجهان: الشبكة المتولدة رقيقة عند حواف المعطف فنملأ الفتحات الظاهرة من الخلف
-    m.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+    if (uvTex) {
+      m.material = new THREE.MeshLambertMaterial({ map: uvTex, side: THREE.DoubleSide })
+    } else {
+      bakeColors(m.geometry, front, back)
+      m.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+    }
     m.frustumCulled = false
   }
 
-  if (opts.body && meshes.length) {
+  if (opts.body && !uvTex && meshes.length) {
     try {
       await applyBodyTexture(meshes[0], opts.body)
     } catch (e) {
