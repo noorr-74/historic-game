@@ -38,6 +38,8 @@ const IMAGES: Array<[string, number]> = [
   ['models/teacher/head-right', 0.9],
   ['models/teacher/body-front', 0.88],
   ['models/teacher/body-back', 0.88],
+  ['models/teacher/hand-front', 0.9],
+  ['models/teacher/hand-back', 0.9],
 ]
 
 async function images(): Promise<void> {

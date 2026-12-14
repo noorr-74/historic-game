@@ -85,6 +85,15 @@ try {
         offset: [312, 0],
         figureBox: charName === 'ali' ? [28, 32, 996, 1502] : [50, 32, 972, 1502],
       },
+      hands:
+        charName === 'teacher' && params.get('hd2') !== '0'
+          ? {
+              model: '/assets/models/teacher/hand.glb',
+              front: '/assets/models/teacher/hand-front.webp',
+              back: '/assets/models/teacher/hand-back.webp',
+              reachScale: Number(params.get('hr') ?? 1),
+            }
+          : undefined,
       body:
         charName === 'teacher' && params.get('bd') !== '0'
           ? {

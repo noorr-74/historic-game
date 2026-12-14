@@ -11,3 +11,6 @@
 4. **الهيكل والحركة**: Mixamo (يتطلب OBJ أو FBX ووقفة A-pose بيدين ظاهرتين).
 
 الصور المرسلة للخدمة الخارجية هي صور التصميم المعتمدة فقط.
+
+## توليد اليد (14 ديسمبر)
+نفس gradio-hunyuan.mjs بصورتين فقط: mv_image_front=teacher-hand-front.png و mv_image_back=teacher-hand-back.png، والخرج في design/proposals/models/teacher-hand-out (مُتجاهَل في git).

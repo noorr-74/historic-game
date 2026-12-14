@@ -47,6 +47,8 @@ export interface MixamoOptions {
    */
   /** صورتا جسم عاليتا الدقة (أمام/خلف) تُسقطان كنسيج بدل ألوان الرؤوس */
   body?: { front: string; back: string; feet: number; scaleH: number; aspect: number }
+  /** يد مفصّلة (يمنى) تحل محل كتلتي اليدين؛ تُعكس لليسرى */
+  hands?: { model: string; front: string; back: string; reachScale?: number }
   /** رأس منفصل عالي الدقة يحل محل رأس الجسم (له الأولوية على face) */
   head?: {
     model: string
@@ -376,6 +378,144 @@ uniform vec3 uC; uniform vec3 uC3; uniform float uK;`,
     keep.push(a, b, c)
   }
   geo.setIndex(keep) // الشبكة الأصلية بلا فهرس أحيانًا؛ نعطيها فهرسًا بالمثلثات المتبقية فقط
+}
+
+/**
+ * يستبدل كتلتي اليدين في شبكة الجسم بمجسم يد مفصّل (GLB مولّد من صورتي كف وظهر اليد)، ويثبّته على عظمة كل رسغ.
+ * اليد المولّدة يمنى (الإبهام على +x، الأصابع +y، الكف +z)؛ اليسرى نسخة معكوسة. التلوين: إسقاط الكف من +z والظهر من -z.
+ */
+async function attachHands(
+  fbx: THREE.Object3D,
+  mesh: THREE.SkinnedMesh,
+  hands: NonNullable<MixamoOptions['hands']>,
+): Promise<void> {
+  const geo = mesh.geometry
+  const si = geo.attributes.skinIndex
+  const sw = geo.attributes.skinWeight
+  const pos = geo.attributes.position
+  if (!si || !sw || !mesh.parent) return
+  const bones = mesh.skeleton.bones
+
+  const gltf = await new GLTFLoader().loadAsync(hands.model)
+  let src: THREE.Mesh | undefined
+  gltf.scene.traverse((o) => {
+    if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
+  })
+  if (!src) return
+  const raw = src.geometry.clone()
+  raw.deleteAttribute('color')
+  raw.deleteAttribute('normal')
+  raw.deleteAttribute('uv')
+  const g = mergeVertices(raw, 1e-3)
+  g.computeVertexNormals()
+  g.computeBoundingBox()
+  const gb = g.boundingBox!
+  const gs = gb.getSize(new THREE.Vector3())
+  const gc = gb.getCenter(new THREE.Vector3())
+
+  const loader = new THREE.TextureLoader()
+  const load = async (url: string): Promise<THREE.Texture> => {
+    const t = await loader.loadAsync(url)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    return t
+  }
+  const [tF, tB] = await Promise.all([load(hands.front), load(hands.back)])
+  const sc = 0.9355 / gs.y // وحدات الصورة (0..1) لكل وحدة مجسم؛ اليد تشغل 1437 من 1536 بكسل ارتفاعًا
+  const uniforms = {
+    hF: { value: tF },
+    hB: { value: tB },
+    hC: { value: new THREE.Vector3(gc.x, gb.max.y, sc) },
+  }
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms)
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position;\nvHN = normal;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;\nuniform sampler2D hF; uniform sampler2D hB; uniform vec3 hC;',
+      )
+      .replace(
+        '#include <map_fragment>',
+        `{
+  float dx = (vHP.x - hC.x) * hC.z;
+  float vy = 1.0 - (0.03125 + (hC.y - vHP.y) * hC.z);
+  vec3 cf = texture2D(hF, vec2(0.5 + dx, vy)).rgb;
+  vec3 cb = texture2D(hB, vec2(0.5 - dx, vy)).rgb;
+  float wf = smoothstep(-0.25, 0.25, vHN.z);
+  vec3 hc = mix(cb, cf, wf);
+  // خارج صورة اليد (الخلفية الرمادية): لون جلد بديل
+  hc = mix(vec3(0.62, 0.32, 0.17), hc, smoothstep(0.22, 0.4, distance(hc, vec3(0.791))));
+  diffuseColor.rgb *= hc;
+}`,
+      )
+  }
+
+  fbx.updateMatrixWorld(true)
+  const total = geo.index ? geo.index.count : pos.count
+  const at = (n: number): number => (geo.index ? geo.index.getX(n) : n)
+  const hidden = new Uint8Array(total / 3)
+  const zAxis = new THREE.Vector3(0, 0, 1)
+  for (const side of ['Right', 'Left'] as const) {
+    const hand = bones.find((b) => b.name === `mixamorig${side}Hand`)
+    const fore = bones.find((b) => b.name === `mixamorig${side}ForeArm`)
+    if (!hand || !fore) continue
+    const wrist = hand.getWorldPosition(new THREE.Vector3())
+    // الهيكل بلا أصابع: اتجاه اليد = امتداد الساعد (من الكوع إلى الرسغ)
+    const f = wrist.clone().sub(fore.getWorldPosition(new THREE.Vector3())).normalize()
+    const t = zAxis.clone().addScaledVector(f, -zAxis.dot(f)).normalize()
+    const nrm = new THREE.Vector3().crossVectors(t, f).multiplyScalar(side === 'Right' ? 1 : -1)
+
+    // طول اليد القديمة من الرسغ إلى أبعد رأس بوزن يد، لضبط مقاس الجديدة
+    const isHand = bones.map((b) => b.name.startsWith(`mixamorig${side}Hand`))
+    const hw = new Float32Array(pos.count)
+    let reach = 0
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      let w = 0
+      for (let k = 0; k < 4; k++) if (isHand[si.getComponent(i, k)]) w += sw.getComponent(i, k)
+      hw[i] = w
+      if (w > 0.5) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).sub(wrist)
+        reach = Math.max(reach, v.dot(f))
+      }
+    }
+    if (reach <= 0) continue
+    for (let t3 = 0; t3 < total; t3 += 3) {
+      if (hw[at(t3)] > 0.5 && hw[at(t3 + 1)] > 0.5 && hw[at(t3 + 2)] > 0.5) hidden[t3 / 3] = 1
+    }
+
+    const tip = 1.64 * (hands.reachScale ?? 1) // طول اليد من السوار إلى أطراف الأصابع بوحدة المجسم
+    const s = reach / tip
+    const bandY = gb.min.y + 0.33 // مركز السوار تقريبًا
+    const basis = new THREE.Matrix4().makeBasis(t, f, nrm)
+    const m = new THREE.Mesh(g, mat)
+    m.name = `hand-${side}`
+    m.frustumCulled = false
+    m.matrixAutoUpdate = false
+    const toWrist = new THREE.Matrix4().makeTranslation(wrist.x, wrist.y, wrist.z)
+    const local = new THREE.Matrix4()
+      .makeScale(s, s, s)
+      .premultiply(basis)
+      .premultiply(toWrist)
+      .multiply(new THREE.Matrix4().makeTranslation(-gc.x, -bandY, -gc.z))
+    m.matrix.copy(local)
+    m.matrix.premultiply(new THREE.Matrix4().copy(mesh.matrixWorld).invert()).premultiply(mesh.matrix)
+    mesh.parent.add(m)
+    m.matrix.decompose(m.position, m.quaternion, m.scale)
+    m.matrixAutoUpdate = true
+    fbx.updateMatrixWorld(true)
+    hand.attach(m)
+  }
+  const keep: number[] = []
+  for (let t3 = 0; t3 < total; t3 += 3) {
+    if (hidden[t3 / 3]) continue
+    keep.push(at(t3), at(t3 + 1), at(t3 + 2))
+  }
+  geo.setIndex(keep)
 }
 
 interface FigureImage {
@@ -723,6 +863,13 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
       await applyBodyTexture(meshes[0], opts.body)
     } catch (e) {
       console.warn('body texture failed, keeping vertex colours', e)
+    }
+  }
+  if (opts.hands && meshes.length) {
+    try {
+      await attachHands(fbx, meshes[0], opts.hands)
+    } catch (e) {
+      console.warn('hand models failed, keeping the original hands', e)
     }
   }
   if (opts.head && meshes.length) {
