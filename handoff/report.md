@@ -1,12 +1,28 @@
-# أمر 010 — فحص تشغيل Blender
+# أمر 011 — لقطات البداية والإمساك
 
-| السؤال | الإجابة | أمر الفحص | النتيجة الحرفية أو الملاحظة |
-|---|---|---|---|
-| 1. هل تعمل الطرفية على جهاز المستخدم؟ | نعم | `Get-Location` ثم `$env:COMPUTERNAME` ثم `$env:LOCALAPPDATA` خارج العزل | `C:\Users\PC\Desktop\Historic Game - Claude`<br>`NOORR`<br>`C:\Users\PC\AppData\Local` |
-| 2. هل Blender مثبّت؟ | لا، بحسب المسارات المطلوبة وPATH وسجل الحزم | `Test-Path -LiteralPath $dir` لكل مسار، ثم `Get-Command blender` و`winget list --name Blender --source winget --disable-interactivity` | `C:\Program Files\Blender Foundation => False`<br>`C:\Program Files (x86)\Blender Foundation => False`<br>`C:\Users\PC\AppData\Local\Programs\Blender Foundation => False`<br>`The term 'blender' is not recognized as a name of a cmdlet, function, script file, or executable program.`<br>`No installed package found matching input criteria.`<br>لا يوجد مسار لتشغيل `blender --version`. لم أفحص كل مجلد بحثًا عن نسخة محمولة. |
-| 3. هل الحزمة متاحة وهل يمكن تثبيتها؟ | نعم للحزمة، غير متأكد من صلاحية التثبيت | `winget search BlenderFoundation.Blender` ثم `winget search BlenderFoundation.Blender --source winget --disable-interactivity` | طلب مصدر المتجر `Do you agree to all the source agreements terms?` ثم `0x8a150042 : Error reading input in prompt`. لم أقبل الشروط. أعاد مصدر winget وحده النتائج التالية<br>`blender BlenderFoundation.Blender         5.3.1`<br>`blender BlenderFoundation.Blender.LTS.4.2 4.2.16`<br>`blender BlenderFoundation.Blender.LTS.4.5 4.5.10`<br>هذه إصدارات متاحة في الفهرس. لم أنزّل المثبّت أو أشغّله. |
-| 4. هل يوجد Python حقيقي وهل يعمل bpy؟ | لا عبر الأوامر المتاحة | `where.exe python` ثم `python --version` ثم `python -B -c "import bpy; print(len(bpy.context.scene.objects))"` | `C:\Users\PC\AppData\Local\Microsoft\WindowsApps\python.exe`<br>أعاد الأمران الأخيران الرسالة نفسها ورمز الخروج `9009`<br>`Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Apps > Advanced app settings > App execution aliases.`<br>لم يبدأ المفسر، فلم يُختبر الاستيراد فعليًا ولم يُقَس عدد الأجسام. لا يوجد Blender لتشغيل Python المدمج في الخلفية. |
-| 5. هل يمكن تقييم الصور ورندر لقطة؟ | نعم للمعاينة، لا للرندر حاليًا | `$pic=[Drawing.Image]::FromFile((Resolve-Path 'design/proposals/models/teacher-hand-front.png').Path)` ثم `"$($pic.Width)x$($pic.Height)"` و`$pic.GetThumbnailImage(256,256,$null,[IntPtr]::Zero)` | `1536x1536`<br>عرضت المعاينة في الذاكرة ورأيت كفًا بخمسة أصابع متباعدة وإبهامًا يمين الصورة ومشبك ساعة أسود على خلفية رمادية. يمكنني فحص صورة رندر بالطريقة نفسها. لم أنفذ رندر Blender. |
-| 6. هل توجد قيود؟ | نعم | `"Elevated => $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"` وفحوص الشبكة في البند 3 | `Elevated => False`<br>الجلسة دون صلاحيات مسؤول. مسار LOCALAPPDATA داخل العزل مختلف، فأعدت الفحص خارجه. الشبكة والكتابة خارج نطاق الجلسة تخضعان للمراجعة. نجح البحث وحده في مصدر winget. التثبيت يحتاج إذنًا منفصلًا عن أمر الفحص وقد يطلب Windows موافقة مسؤول. مهلة الانتظار الأولية المعتادة 10 ثوانٍ ويمكن متابعة عملية أطول. لم أختبر حدًا أقصى لحجم الملفات أو زمن الرندر. |
+أنشأت ملفات PNG السبعة في `design/proposals/scenes/` واستبدلت محتوى `handoff/report.md` فقط.
 
-أستطيع تشغيل Blender آليًا: بشرط توفير نسخة قابلة للتشغيل والسماح بتنفيذها في الخلفية. لم يُختبر التشغيل بعد.
+| الملف | العرض × الارتفاع | أعلى صف | أسفل صف |
+|---|---|---:|---:|
+| scene-teacher-intro.png | 1536×2304 | 44 | 2259 |
+| scene-ali-intro.png | 1536×2304 | 44 | 2259 |
+| scene-catch-close.png | 2048×2048 | 178 | 1869 |
+| scene-catch-close-side.png | 2048×2048 | 103 | 1944 |
+| scene-catch-wide.png | 2048×2048 | 44 | 2003 |
+| scene-teacher-caught-front.png | 2048×2048 | 44 | 2003 |
+| scene-ali-grab-front.png | 2048×2048 | 44 | 2003 |
+
+الصفوف تبدأ من صفر وتشمل أول وآخر صف يختلف عن الخلفية. في اللقطات المشتركة القياس للشخصيتين معًا. قست الحدود على بيانات البكسلات، ثم فككت كل ملف بعد حفظه وتحققت من الأبعاد والتطابق الكامل مع البيانات المقاسة. الأركان الأربعة لكل ملف تساوي `#E6E6E6` بألفا 255.
+
+## المراجعة البصرية
+
+- قارنت الملامح بالتصميمين المعتمدين ومراجع الجسم والرأس المتاحة. لم أجد صور ali-head إضافية. حافظ المستر على الشعر المجعد والحاجبين الكثيفين واللحية القصيرة والصديري الكحلي والقميص الفاتح. تظهر الساعة السوداء على معصمه الأيمن في البداية واللقطة الواسعة. راجعت عمامة محمد علي وطاقيته الحمراء وشاربه الملتف ولحيته البيضاء ومعطفه النبيتي المطرز بالذهب.
+- تظهر الأحذية كاملة في صورتي البداية. المستر يميل للأمام بوضع قريب من أول خطوة، وقبضتاه أقرب للإغلاق من نصف الإغلاق. محمد علي يرفع قبضة واحدة.
+- في لقطات الإمساك الثلاث يظهر محمد علي يسار الصورة والمستر يمينها. يد واحدة تشد قماش الياقة الكحلية قرب الكتف. المستر مطأطئ الرأس بعينين نصف مغمضتين ومحمد علي ينظر إليه بانتصار. قصصت أسفل اللقطة الواسعة عند مستوى ركبتي محمد علي مع إبقاء المستر كاملًا بحذائه.
+- راجعت الحواف بعد عزل الرمادي مؤقتًا في الذاكرة على خلفيتين سماوية وبنية. لم ألاحظ هالة ملونة أو بقعًا منفصلة حول الشعر أو اللحية أو العمامة في المعاينات.
+
+## حدود المطابقة
+
+- دقة التوليد الأصلية للبداية 1024×1536 وللإمساك 1254×1254. كبّرت الصور مع حفظ النسب وتنظيف الحواف. الدقة الأصلية تحدّ من التفاصيل المتاحة عند التكبير.
+- الصور مستقلة، لذلك توجد فروق طفيفة في التجعيد وطيات العمامة والتطريز واتجاه النظر. زاوية الثلاثة أرباع تقريبية ويظهر دوران المستر أكثر من محمد علي. بعض الأصابع محجوب طبيعيًا داخل القبضة، وفي صورة المستر المنفردة يظهر جزء صغير من راحة اليد مع الأصابع، دون ذراع محمد علي.
+- لم أختبر إزالة الرمادي بكود اللعبة أو الانتقال بين الصور داخلها. لا توجد أسئلة معلقة.

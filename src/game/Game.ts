@@ -21,6 +21,8 @@ export interface Hud {
   worldName: string
   final: boolean
   finalLeft: number
+  /** ثواني لقطة الإمساك (مقرّبة لعُشر الثانية) أو -1 خارجها؛ تعرض الواجهة صور الإمساك حسبها */
+  catchT: number
 }
 
 export interface WorldTheme {
@@ -75,9 +77,9 @@ const CAM_LOOK_Y = 2.0
 const CAM_LOOK_Z = -7
 
 // مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
-const STUMBLE_SECONDS = 4.9
+const STUMBLE_SECONDS = 6.4
 // لحظة إفلات المدرس داخل لقطة الإمساك (قبلها يرفعه ويهزّه)
-const CATCH_RELEASE_AT = 3.8
+const CATCH_RELEASE_AT = 5.3
 const clamp01 = (k: number): number => Math.max(0, Math.min(1, k))
 const ease = (k: number): number => {
   const c = clamp01(k)
@@ -876,8 +878,23 @@ export class Game {
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
     this.update(dt)
+    this.hideIntroModels()
     this.renderer.render(this.scene, this.camera)
     this.raf = requestAnimationFrame(this.frame)
+  }
+
+  // وضع صور المشاهد: لقطة البداية تعرضها الواجهة كصورة، فنخفي المجسمين خلفها ولا نقرّب الكاميرا
+  private sceneMode = false
+  setSceneMode(on: boolean): void {
+    this.sceneMode = on
+  }
+  private hideIntroModels(): void {
+    const catchCards = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.9
+    if (!this.sceneMode || (this.phase !== 'ready' && this.phase !== 'countdown' && !catchCards)) return
+    this.player.root.visible = false
+    this.ali.root.visible = false
+    if (this.playerModel) this.playerModel.root.visible = false
+    if (this.aliModel) this.aliModel.root.visible = false
   }
 
   private update(dt: number): void {
@@ -1221,7 +1238,7 @@ export class Game {
     this.camBase.set(this.camX, CAM_HEIGHT, CAM_DIST)
     this.camLook.set(this.camX * 0.5, CAM_LOOK_Y, CAM_LOOK_Z)
     // لقطة افتتاحية قريبة على وجه المدرس أثناء الاستعداد والعد، ثم تعود الكاميرا لوضع الجري بسلاسة
-    const intro = this.phase === 'ready' || this.phase === 'countdown'
+    const intro = (this.phase === 'ready' || this.phase === 'countdown') && !this.sceneMode
     this.introW += ((intro ? 1 : 0) - this.introW) * Math.min(1, dt * 3.2)
     if (this.introW > 0.003) {
       this.camBase.lerp(this.camIntroPos, this.introW)
@@ -1470,6 +1487,7 @@ export class Game {
       worldName: WORLD_THEMES[Math.min(this.worldIndex, WORLD_THEMES.length - 1)].name,
       final: this.stage === 'final',
       finalLeft: Math.max(0, Math.ceil(FINAL_SECONDS - this.finalTime)),
+      catchT: this.phase === 'stumble' && this.catching ? Math.floor(this.stumbleT * 10) / 10 : -1,
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return

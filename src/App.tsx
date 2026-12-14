@@ -22,11 +22,22 @@ const SAMPLE_QUESTIONS: Question[] = [
 ]
 const ANSWER_SECONDS = 30
 
+// صور المشاهد (بخلفية شفافة): لقطة البداية، ولقطات الإمساك القريبة بالتتابع حسب زمن لقطة الإمساك
+const SCENE_FILES = ['teacher-intro', 'ali-intro', 'ali-grab-front', 'catch-wide', 'catch-close', 'catch-close-side', 'teacher-caught-front']
+const CATCH_SEQ = [
+  { img: 'ali-grab-front', from: 0.9, to: 1.8 },
+  { img: 'catch-wide', from: 1.8, to: 3.2 },
+  { img: 'catch-close', from: 3.2, to: 4.6 },
+  { img: 'catch-close-side', from: 4.6, to: 5.7 },
+  { img: 'teacher-caught-front', from: 5.7, to: 6.5 },
+]
+const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
+
 const ar = (n: number): string => n.toLocaleString('ar-EG')
 
 const INITIAL_HUD: Hud = {
   phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
-  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0,
+  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0, catchT: -1,
 }
 
 export default function App() {
@@ -38,6 +49,8 @@ export default function App() {
   const [reward, setReward] = useState<RewardKind | null>(null)
   const rewardTimer = useRef<number>(0)
   const [gateToast, setGateToast] = useState('')
+  const [scenesOk, setScenesOk] = useState(false)
+  const [introShown, setIntroShown] = useState(true)
   const stageKey = `${hud.worldIndex}-${hud.final}`
   const prevStage = useRef(stageKey)
 
@@ -67,8 +80,24 @@ export default function App() {
       },
     })
     gameRef.current = game
+    // نحمّل صور المشاهد؛ إن فشل شيء نبقى على المجسمات ثلاثية الأبعاد كما كانت
+    let cancelled = false
+    Promise.all(
+      SCENE_FILES.map((n) => {
+        const img = new Image()
+        img.src = sceneUrl(n)
+        return img.decode()
+      }),
+    )
+      .then(() => {
+        if (cancelled) return
+        game.setSceneMode(true)
+        setScenesOk(true)
+      })
+      .catch((e) => console.warn('scene images failed, keeping the 3D intro', e))
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
     return () => {
+      cancelled = true
       game.dispose()
       gameRef.current = null
     }
@@ -88,6 +117,17 @@ export default function App() {
   useEffect(() => {
     if (question && secondsLeft <= 0) answer(false)
   }, [question, secondsLeft, answer])
+
+  const introOn = scenesOk && (hud.phase === 'ready' || hud.phase === 'countdown')
+  useEffect(() => {
+    if (introOn) {
+      setIntroShown(true)
+      return
+    }
+    const id = window.setTimeout(() => setIntroShown(false), 500)
+    return () => window.clearTimeout(id)
+  }, [introOn])
+  const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
   const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete'
 
@@ -111,6 +151,16 @@ export default function App() {
           عالم {ar(hud.worldIndex + 1)} من {ar(hud.worldCount)}
         </div>
       )}
+
+      {scenesOk && introShown && (
+        <div className={'intro-scene' + (introOn ? '' : ' out')}>
+          <img className="intro-ali" src={sceneUrl('ali-intro')} alt="" />
+          <img className="intro-teacher" src={sceneUrl('teacher-intro')} alt="" />
+        </div>
+      )}
+
+      {scenesOk && hud.catchT >= 0.6 && <div className="catch-dim" />}
+      {catchCard && <img key={catchCard.img} className="catch-card" src={sceneUrl(catchCard.img)} alt="" />}
 
       {gateToast && <div className="reward-toast gate-toast">{gateToast}</div>}
 

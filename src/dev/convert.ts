@@ -64,6 +64,95 @@ async function images(): Promise<void> {
   log(`الصور: ${(before / 1048576).toFixed(2)}MB -> ${(after / 1048576).toFixed(2)}MB`)
 }
 
+/**
+ * صور المشاهد (بخلفية رمادية #E6E6E6): نحذف الخلفية بالملء من الحواف (فلا يُحذف رمادي داخل الشخصية)،
+ * ثم نخفف حافة الشخصية ونزيل لون الخلفية من البكسلات الحدّية، ونحفظ WebP بشفافية.
+ */
+const SCENES = [
+  'scene-teacher-intro',
+  'scene-ali-intro',
+  'scene-catch-close',
+  'scene-catch-close-side',
+  'scene-catch-wide',
+  'scene-teacher-caught-front',
+  'scene-ali-grab-front',
+]
+
+async function scenes(): Promise<void> {
+  for (const name of SCENES) {
+    const res = await fetch(`/assets/scenes-src/${name}.png`)
+    const bmp = await createImageBitmap(await res.blob())
+    const w = bmp.width
+    const h = bmp.height
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(bmp, 0, 0)
+    const img = ctx.getImageData(0, 0, w, h)
+    const d = img.data
+    const isBg = (i: number): boolean =>
+      Math.abs(d[i] - 230) <= 12 && Math.abs(d[i + 1] - 230) <= 12 && Math.abs(d[i + 2] - 230) <= 12
+    const bg = new Uint8Array(w * h)
+    const stack: number[] = []
+    const push = (x: number, y: number): void => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return
+      const p = y * w + x
+      if (bg[p] || !isBg(p * 4)) return
+      bg[p] = 1
+      stack.push(p)
+    }
+    for (let x = 0; x < w; x++) {
+      push(x, 0)
+      push(x, h - 1)
+    }
+    for (let y = 0; y < h; y++) {
+      push(0, y)
+      push(w - 1, y)
+    }
+    while (stack.length) {
+      const p = stack.pop()!
+      const x = p % w
+      const y = (p - x) / w
+      push(x + 1, y)
+      push(x - 1, y)
+      push(x, y + 1)
+      push(x, y - 1)
+    }
+    // نطاق الحافة: بكسلات ليست خلفية لكنها ضمن 3 بكسل من الخلفية
+    let dist = new Uint8Array(w * h) // 0 = خلفية
+    for (let p = 0; p < w * h; p++) dist[p] = bg[p] ? 0 : 255
+    for (let pass = 1; pass <= 3; pass++) {
+      const next = dist.slice()
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const p = y * w + x
+          if (dist[p] !== 255) continue
+          if (dist[p - 1] === pass - 1 || dist[p + 1] === pass - 1 || dist[p - w] === pass - 1 || dist[p + w] === pass - 1) next[p] = pass
+        }
+      }
+      dist = next
+    }
+    for (let p = 0; p < w * h; p++) {
+      const i = p * 4
+      if (dist[p] === 0) {
+        d[i + 3] = 0
+      } else if (dist[p] < 255) {
+        const dd = Math.max(Math.abs(d[i] - 230), Math.abs(d[i + 1] - 230), Math.abs(d[i + 2] - 230))
+        const a = Math.min(1, Math.max(0, (dd - 4) / 44))
+        if (a < 0.999) {
+          for (let k = 0; k < 3; k++) d[i + k] = Math.max(0, Math.min(255, Math.round((d[i + k] - (1 - a) * 230) / Math.max(a, 0.2))))
+        }
+        d[i + 3] = Math.round(a * 255)
+      }
+    }
+    ctx.putImageData(img, 0, 0)
+    const webp: Blob = await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('toBlob'))), 'image/webp', 0.9))
+    await save(`assets/scenes/${name.replace('scene-', '')}.webp`, webp)
+    log(`${name}: ${w}x${h} -> ${(webp.size / 1024).toFixed(0)}KB`)
+  }
+}
+
 // [اسم, معدل العينات في الثانية, أقصى مدة بالثواني (0 = كاملة)]
 const ANIMS: Array<[string, number, number]> = [
   ['run', 30, 0],
@@ -120,6 +209,7 @@ const jobs = (new URLSearchParams(location.search).get('job') ?? 'images,anims')
 try {
   if (jobs.includes('images')) await images()
   if (jobs.includes('anims')) await anims()
+  if (jobs.includes('scenes')) await scenes()
   log('تم.')
 } catch (e) {
   log('خطأ: ' + String(e))
