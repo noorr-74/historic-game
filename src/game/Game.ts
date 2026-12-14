@@ -77,9 +77,9 @@ const CAM_LOOK_Y = 2.0
 const CAM_LOOK_Z = -7
 
 // مدة لقطة الإمساك كاملة: سقوط، دخول محمد علي، إمساك وهز، ثم إفلات وخروج
-const STUMBLE_SECONDS = 6.4
+const STUMBLE_SECONDS = 4.8
 // لحظة إفلات المدرس داخل لقطة الإمساك (قبلها يرفعه ويهزّه)
-const CATCH_RELEASE_AT = 5.3
+const CATCH_RELEASE_AT = 3.9
 const clamp01 = (k: number): number => Math.max(0, Math.min(1, k))
 const ease = (k: number): number => {
   const c = clamp01(k)
@@ -884,7 +884,7 @@ export class Game {
   }
 
   // وضع صور المشاهد: لقطة البداية تعرضها الواجهة كصورة، فنخفي المجسمين خلفها ولا نقرّب الكاميرا
-  private sceneMode = false
+  private sceneMode = true
   setSceneMode(on: boolean): void {
     this.sceneMode = on
   }
