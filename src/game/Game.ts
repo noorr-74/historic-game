@@ -891,7 +891,7 @@ export class Game {
   }
   private hideIntroModels(): void {
     const catchCards = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.9
-    if (!this.sceneMode || (this.phase !== 'ready' && this.phase !== 'countdown' && !catchCards)) return
+    if (!this.sceneMode || (this.phase !== 'ready' && !catchCards)) return
     this.player.root.visible = false
     this.ali.root.visible = false
     if (this.playerModel) this.playerModel.root.visible = false
@@ -1101,7 +1101,8 @@ export class Game {
     m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
 
     // المقدمة: يقف المدرس ووجهه للكاميرا (دوران كامل حول Y)، وعند الانطلاق يلف ويجري
-    const facing = this.phase === 'ready' || this.phase === 'countdown'
+    const facing = (this.phase === 'ready' || this.phase === 'countdown') && !this.sceneMode
+    if (this.sceneMode && this.phase === 'ready') this.introTurn = 0
     this.introTurn += ((facing ? Math.PI : 0) - this.introTurn) * Math.min(1, dt * 9)
     m.root.rotation.y = this.introTurn
     m.update(dt)

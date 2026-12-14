@@ -26,6 +26,12 @@ const ANSWER_SECONDS = 30
 const SCENE_FILES = ['teacher-intro', 'ali-intro', 'catch-close']
 // لقطة الإمساك: أفضل صورة فقط (الوجهان كبيران وواضحان واليد على الياقة)، تبدأ لما يصل محمد علي للمستر
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
+// حوار لقطة الإمساك (يُختار زوج عشوائي كل مرة): محمد علي يتشفى والمستر يعتذر بخفة دم
+const CATCH_LINES: Array<{ ali: string; teacher: string }> = [
+  { ali: 'قلت لك مفيش مفر! أنا اللي حكمت مصر!', teacher: 'حاضر يا باشا.. هراجع الدرس تاني!' },
+  { ali: 'رايح فين يا أستاذ؟ الامتحان لسه ما خلصش!', teacher: 'سامحني.. كنت بجري على الحصة!' },
+  { ali: 'مين يقدر يوقف محمد علي؟! ولا حد!', teacher: 'أنا يا باشا.. بس مش دلوقتي!' },
+]
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 
 const ar = (n: number): string => n.toLocaleString('ar-EG')
@@ -114,7 +120,7 @@ export default function App() {
     if (question && secondsLeft <= 0) answer(false)
   }, [question, secondsLeft, answer])
 
-  const introOn = scenesOk && (hud.phase === 'ready' || hud.phase === 'countdown')
+  const introOn = scenesOk && hud.phase === 'ready'
   useEffect(() => {
     if (introOn) {
       setIntroShown(true)
@@ -123,6 +129,14 @@ export default function App() {
     const id = window.setTimeout(() => setIntroShown(false), 500)
     return () => window.clearTimeout(id)
   }, [introOn])
+  const [lineIdx, setLineIdx] = useState(0)
+  const catching = hud.catchT >= 0
+  const wasCatching = useRef(false)
+  useEffect(() => {
+    if (catching && !wasCatching.current) setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
+    wasCatching.current = catching
+  }, [catching])
+  const lines = CATCH_LINES[lineIdx % CATCH_LINES.length]
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
   const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete'
@@ -157,6 +171,12 @@ export default function App() {
 
       {scenesOk && hud.catchT >= 0.6 && <div className="catch-dim" />}
       {catchCard && <img key={catchCard.img} className="catch-card" src={sceneUrl(catchCard.img)} alt="" />}
+      {catchCard && hud.catchT >= 1.3 && hud.catchT < 3.1 && (
+        <div key={'a' + lineIdx} className="bubble bubble-ali">{lines.ali}</div>
+      )}
+      {catchCard && hud.catchT >= 2.8 && (
+        <div key={'t' + lineIdx} className="bubble bubble-teacher">{lines.teacher}</div>
+      )}
 
       {gateToast && <div className="reward-toast gate-toast">{gateToast}</div>}
 

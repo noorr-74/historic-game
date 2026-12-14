@@ -125,3 +125,22 @@ body {
 }
 @keyframes card-in { from { opacity: 0; transform: translate(-50%, -46%) scale(0.86); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
 @keyframes card-zoom { from { scale: 1; } to { scale: 1.07; } }
+
+/* فقاعات حوار لقطة الإمساك */
+.bubble {
+  position: absolute; max-width: 62%; padding: 10px 16px; border-radius: 18px; pointer-events: none;
+  background: #fffdf5; color: #2a1a05; font-size: 19px; font-weight: 800; line-height: 1.5; text-align: center;
+  box-shadow: 0 6px 18px #0009; animation: bubble-pop 0.28s ease-out both;
+}
+.bubble::after {
+  content: ''; position: absolute; width: 18px; height: 18px; background: #fffdf5;
+  transform: rotate(45deg); border-radius: 3px;
+}
+.bubble-ali { left: 4%; top: 12%; }
+.bubble-ali::after { left: 28px; bottom: -8px; }
+.bubble-teacher { right: 4%; top: 76%; }
+.bubble-teacher::after { right: 34px; top: -8px; }
+@keyframes bubble-pop { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: scale(1); } }
+/* هزّة خفيفة للصورة وقت الإمساك */
+.catch-card { animation: card-in 0.3s ease-out both, card-zoom 3.6s linear both, card-shake 0.55s 0.6s ease-in-out 3; }
+@keyframes card-shake { 0%, 100% { rotate: 0deg; } 25% { rotate: -1.6deg; } 75% { rotate: 1.6deg; } }
