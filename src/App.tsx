@@ -28,9 +28,8 @@ const SCENE_FILES = ['teacher-intro', 'ali-intro', 'catch-close']
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
 // حوار لقطة الإمساك (يُختار زوج عشوائي كل مرة): محمد علي يتشفى والمستر يعتذر بخفة دم
 const CATCH_LINES: Array<{ ali: string; teacher: string }> = [
-  { ali: 'قلت لك مفيش مفر! أنا اللي حكمت مصر!', teacher: 'حاضر يا باشا.. هراجع الدرس تاني!' },
-  { ali: 'رايح فين يا أستاذ؟ الامتحان لسه ما خلصش!', teacher: 'سامحني.. كنت بجري على الحصة!' },
-  { ali: 'مين يقدر يوقف محمد علي؟! ولا حد!', teacher: 'أنا يا باشا.. بس مش دلوقتي!' },
+  { ali: 'قلت لك مفيش مفر يا مستر مهيب! أنا اللي حكمت مصر!', teacher: 'حاضر يا باشا.. هراجع الدرس تاني!' },
+  { ali: 'مين يقدر يوقف محمد علي يا مستر مهيب؟! ولا حد!', teacher: 'أنا يا باشا.. بس مش دلوقتي!' },
 ]
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 
