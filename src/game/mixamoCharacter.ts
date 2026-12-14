@@ -45,6 +45,8 @@ export interface MixamoOptions {
    * src: قصاصة من الصورة الأمامية الأصلية، offset: موضع القصاصة داخل الصورة الأصلية بالبكسل،
    * figureBox: حدود الشخصية في الصورة الأصلية [minX, minY, maxX, maxY] (نفس التي يستخدمها الإسقاط).
    */
+  /** صورتا جسم عاليتا الدقة (أمام/خلف) تُسقطان كنسيج بدل ألوان الرؤوس */
+  body?: { front: string; back: string; feet: number; scaleH: number; aspect: number }
   /** رأس منفصل عالي الدقة يحل محل رأس الجسم (له الأولوية على face) */
   head?: {
     model: string
@@ -525,6 +527,79 @@ function bakeColors(geo: THREE.BufferGeometry, front: FigureImage, back: FigureI
 }
 
 /**
+ * ألوان الجسم بدقة النسيج: نسقط صورتي الجسم (أمام وخلف) عالية الدقة داخل الـshader بدل ألوان الرؤوس.
+ * الذراعان واليدان والجوانب (حيث لا تتطابق الوضعية بين الصور) تبقى بألوان الرؤوس المحسوبة سابقًا.
+ * feet: صف القدمين في الصورة (نسبة من الارتفاع)، scaleH: ارتفاع الشبكة كنسبة من ارتفاع الصورة، aspect: عرض/ارتفاع الصورة.
+ */
+async function applyBodyTexture(
+  mesh: THREE.SkinnedMesh,
+  body: NonNullable<MixamoOptions['body']>,
+): Promise<void> {
+  const geo = mesh.geometry
+  const si = geo.attributes.skinIndex
+  const sw = geo.attributes.skinWeight
+  const pos = geo.attributes.position
+  if (!si || !sw) return
+  const bones = mesh.skeleton.bones
+  const isArm = bones.map((b) => /(Arm|Hand|Shoulder)/.test(b.name))
+  const arm = new Float32Array(pos.count)
+  for (let i = 0; i < pos.count; i++) {
+    let w = 0
+    for (let k = 0; k < 4; k++) if (isArm[si.getComponent(i, k)]) w += sw.getComponent(i, k)
+    arm[i] = Math.min(1, w)
+  }
+  geo.setAttribute('aArm', new THREE.BufferAttribute(arm, 1))
+  geo.computeBoundingBox()
+  const box = geo.boundingBox!
+  const H = box.max.y - box.min.y
+  const loader = new THREE.TextureLoader()
+  const load = async (url: string): Promise<THREE.Texture> => {
+    const t = await loader.loadAsync(url)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    return t
+  }
+  const [tF, tB] = await Promise.all([load(body.front), load(body.back)])
+  const uniforms = {
+    bF: { value: tF },
+    bB: { value: tB },
+    bO: { value: new THREE.Vector4((box.min.x + box.max.x) / 2, box.min.y, H, body.feet) },
+    bS: { value: new THREE.Vector2(body.scaleH, body.scaleH / body.aspect) },
+  }
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms)
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aArm;\nvarying vec3 vBP;\nvarying vec3 vBN;\nvarying float vArm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBP = position;\nvBN = normal;\nvArm = aArm;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vBP; varying vec3 vBN; varying float vArm;
+uniform sampler2D bF; uniform sampler2D bB; uniform vec4 bO; uniform vec2 bS;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+{
+  float dx = (vBP.x - bO.x) / bO.z;
+  float dy = (vBP.y - bO.y) / bO.z;
+  float vv = 1.0 - bO.w + dy * bS.x;
+  vec3 pf = texture2D(bF, vec2(0.5 + dx * bS.y, vv)).rgb;
+  vec3 pb = texture2D(bB, vec2(0.5 - dx * bS.y, vv)).rgb;
+  vec3 bg = vec3(0.791);
+  vec3 pc = vBN.z >= 0.0 ? pf : pb;
+  float ok = smoothstep(0.22, 0.4, distance(pc, bg));
+  float w = smoothstep(0.35, 0.75, abs(normalize(vBN).z)) * (1.0 - smoothstep(0.15, 0.5, vArm)) * ok;
+  diffuseColor.rgb = mix(diffuseColor.rgb, pc, w);
+}`,
+      )
+  }
+  mesh.material = mat
+}
+
+/**
  * Mixamo يربط أجزاء من الثوب الملاصقة للذراع (جناح المعطف) بعظام الذراع، فيُشدّ الثوب كله
  * عند رفع الذراع. نسحب تأثير عظام كل ذراع عن أي رأس بعيد عن مقطعها (كتف-كوع-رسغ-يد)
  * ونعيد توزيعه على الجذع، فيتحرك الكُم مع الذراع ويبقى جسم المعطف ثابتًا.
@@ -643,6 +718,13 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     m.frustumCulled = false
   }
 
+  if (opts.body && meshes.length) {
+    try {
+      await applyBodyTexture(meshes[0], opts.body)
+    } catch (e) {
+      console.warn('body texture failed, keeping vertex colours', e)
+    }
+  }
   if (opts.head && meshes.length) {
     try {
       await attachHead(fbx, meshes[0], opts.head)

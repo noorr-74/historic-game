@@ -449,6 +449,13 @@ export class Game {
       frontImage: `${base}assets/models/teacher/front.webp`,
       backImage: `${base}assets/models/teacher/back.webp`,
       face: { src: `${base}assets/models/teacher/face.webp`, offset: [312, 0], figureBox: [50, 32, 972, 1502] },
+      body: {
+        front: `${base}assets/models/teacher/body-front.webp`,
+        back: `${base}assets/models/teacher/body-back.webp`,
+        feet: 0.9229,
+        scaleH: 1.0036,
+        aspect: 2048 / 3072,
+      },
       head: {
         model: `${base}assets/models/teacher/head.glb`,
         front: `${base}assets/models/teacher/head-front.webp`,

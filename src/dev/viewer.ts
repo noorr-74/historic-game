@@ -85,6 +85,16 @@ try {
         offset: [312, 0],
         figureBox: charName === 'ali' ? [28, 32, 996, 1502] : [50, 32, 972, 1502],
       },
+      body:
+        charName === 'teacher' && params.get('bd') !== '0'
+          ? {
+              front: '/assets/models/teacher/body-front.webp',
+              back: '/assets/models/teacher/body-back.webp',
+              feet: Number(params.get('bf') ?? 0.9229),
+              scaleH: Number(params.get('bs') ?? 1.0036),
+              aspect: 2048 / 3072,
+            }
+          : undefined,
       head:
         charName === 'teacher' && params.get('hd') !== '0'
           ? {
