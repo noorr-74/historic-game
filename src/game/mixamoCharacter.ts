@@ -51,7 +51,7 @@ export interface MixamoOptions {
     back: string
     left: string
     right: string
-    /** تعديل المقاس (نسبة) والإزاحة بوحدات الشبكة الأصلية */
+    /** تعديل المقاس (نسبة) والإزاحة كنسبة من ارتفاع الرأس القديم */
     scale?: number
     offset?: [number, number, number]
     /** نسبة من ارتفاع الرأس القديم فوق قاعدته يبدأ منها إخفاء مثلثاته (افتراضيًا 0.1) */
@@ -312,12 +312,12 @@ uniform vec3 uC; uniform float uK;`,
   // المقاس والموضع: عرض الرأس الجديد = عرض القديم، والقمة عند قمة القديم، والمركز أفقيًا
   const oc = old.getCenter(new THREE.Vector3())
   const os = old.getSize(new THREE.Vector3())
-  const s = (os.x / gs.x) * (head.scale ?? 1)
+  const s = (os.x / gs.x) * (head.scale ?? 1.12)
   headMesh.scale.setScalar(s)
   headMesh.position.set(
-    oc.x - gc.x * s + (head.offset?.[0] ?? 0),
-    old.max.y - gb.max.y * s + (head.offset?.[1] ?? 0),
-    oc.z - gc.z * s + (head.offset?.[2] ?? 0),
+    oc.x - gc.x * s + (head.offset?.[0] ?? 0) * os.y,
+    old.max.y - gb.max.y * s + (head.offset?.[1] ?? -0.05) * os.y,
+    oc.z - gc.z * s + (head.offset?.[2] ?? 0) * os.y,
   )
   headMesh.updateMatrix()
   headMesh.matrix.premultiply(mesh.matrix)
@@ -328,7 +328,7 @@ uniform vec3 uC; uniform float uK;`,
 
   // نخفي مثلثات الرأس القديمة (كلها بوزن رأس عالٍ)
   const index = geo.index
-  const hideFrom = head.hideFrom ?? -0.12
+  const hideFrom = head.hideFrom ?? -0.05
   const total = index ? index.count : pos.count
   const at = (n: number): number => (index ? index.getX(n) : n)
   const keep: number[] = []

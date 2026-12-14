@@ -93,8 +93,9 @@ try {
               back: '/assets/models/teacher/head-back.webp',
               left: '/assets/models/teacher/head-left.webp',
               right: '/assets/models/teacher/head-right.webp',
-              scale: Number(params.get('hs') ?? 1),
-              offset: [Number(params.get('hx') ?? 0), Number(params.get('hy') ?? 0), Number(params.get('hz') ?? 0)],
+              scale: params.get('hs') === null ? undefined : Number(params.get('hs')),
+              hideFrom: params.get('hf') === null ? undefined : Number(params.get('hf')),
+              offset: [Number(params.get('hx') ?? 0), Number(params.get('hy') ?? -0.05), Number(params.get('hz') ?? 0)],
             }
           : undefined,
       height: 2,
