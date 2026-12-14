@@ -426,17 +426,22 @@ async function attachHands(
     hF: { value: tF },
     hB: { value: tB },
     hC: { value: new THREE.Vector3(gc.x, gb.max.y, sc) },
+    hBand: { value: gb.min.y + 0.8 },
   }
+  // اليسرى بلا سوار (المرجع: ساعة على المعصم الأيمن فقط)
+  const makeMat = (noBand: boolean): THREE.MeshLambertMaterial => {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+  mat.customProgramCacheKey = () => (noBand ? 'hand-noband' : 'hand-band')
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n#define NO_BAND ' + (noBand ? '1' : '0'))
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHP = position;\nvHN = normal;')
     sh.fragmentShader = sh.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;\nuniform sampler2D hF; uniform sampler2D hB; uniform vec3 hC;',
+        '#include <common>\nvarying vec3 vHP;\nvarying vec3 vHN;\nuniform sampler2D hF; uniform sampler2D hB; uniform vec3 hC; uniform float hBand;',
       )
       .replace(
         '#include <map_fragment>',
@@ -449,10 +454,17 @@ async function attachHands(
   vec3 hc = mix(cb, cf, wf);
   // خارج صورة اليد (الخلفية الرمادية): لون جلد بديل
   hc = mix(vec3(0.62, 0.32, 0.17), hc, smoothstep(0.22, 0.4, distance(hc, vec3(0.791))));
-  diffuseColor.rgb *= hc;
+  #if NO_BAND
+  if (vHP.y < hBand) hc = texture2D(hF, vec2(0.5, 0.4)).rgb;
+  #endif
+  diffuseColor.rgb *= hc * 0.93;
 }`,
       )
   }
+  return mat
+  }
+  const matRight = makeMat(false)
+  const matLeft = makeMat(true)
 
   fbx.updateMatrixWorld(true)
   const total = geo.index ? geo.index.count : pos.count
@@ -492,7 +504,7 @@ async function attachHands(
     const s = reach / tip
     const bandY = gb.min.y + 0.33 // مركز السوار تقريبًا
     const basis = new THREE.Matrix4().makeBasis(t, f, nrm)
-    const m = new THREE.Mesh(g, mat)
+    const m = new THREE.Mesh(g, side === 'Right' ? matRight : matLeft)
     m.name = `hand-${side}`
     m.frustumCulled = false
     m.matrixAutoUpdate = false
@@ -731,7 +743,7 @@ uniform sampler2D bF; uniform sampler2D bB; uniform vec4 bO; uniform vec2 bS;`,
   vec3 bg = vec3(0.791);
   vec3 pc = vBN.z >= 0.0 ? pf : pb;
   float ok = smoothstep(0.22, 0.4, distance(pc, bg));
-  float w = smoothstep(0.35, 0.75, abs(normalize(vBN).z)) * (1.0 - smoothstep(0.15, 0.5, vArm)) * ok;
+  float w = smoothstep(0.12, 0.5, abs(normalize(vBN).z)) * (1.0 - smoothstep(0.15, 0.5, vArm)) * ok;
   diffuseColor.rgb = mix(diffuseColor.rgb, pc, w);
 }`,
       )
