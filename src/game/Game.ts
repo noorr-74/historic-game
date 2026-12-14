@@ -337,6 +337,7 @@ export class Game {
     this.pendingModels = Math.max(0, this.pendingModels - 1)
     this.emit(true)
   }
+  private fillLight = new THREE.DirectionalLight(0xfff2e0, 0)
   private introTurn = Math.PI
   private introW = 1
   private skyGroup = new THREE.Group()
@@ -411,6 +412,7 @@ export class Game {
 
     this.buildWorld()
     this.buildSky()
+    this.scene.add(this.fillLight, this.fillLight.target)
     this.scene.add(this.player.root)
     this.scene.add(this.ali.root)
     const base = import.meta.env.BASE_URL
@@ -1055,9 +1057,9 @@ export class Game {
     // الإحباط: رأس منكسر للأمام ورقبة وظهر مائلان وتأرجح بطيء، يتلاشى عند الإفلات
     const dejected = key === 'dejected'
     const now = performance.now() / 1000
-    m.pose('Head', dejected ? [0.65, Math.sin(now * 1.3) * 0.12, 0] : null)
-    m.pose('Neck', dejected ? [0.3, 0, 0] : null)
-    m.pose('Spine1', dejected ? [0.25, 0, 0] : null)
+    m.pose('Head', dejected ? [0.3, Math.sin(now * 1.3) * 0.1, 0] : null)
+    m.pose('Neck', dejected ? [0.12, 0, 0] : null)
+    m.pose('Spine1', dejected ? [0.15, 0, 0] : null)
     m.pose('Spine2', null)
     m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
 
@@ -1212,14 +1214,20 @@ export class Game {
       const phi = 2.6 * (ease((t - 0.5) / 1.8) - ease((t - CATCH_RELEASE_AT + 0.05) / 1.0))
       const w = clamp01(phi / 2.6)
       this.catchPhi = phi
-      this.camTarget.set(this.x + 0.2, 1.5, 0.5)
-      this.camOrbit.set(this.camTarget.x + Math.sin(phi) * 5.2, 2.9, this.camTarget.z + Math.cos(phi) * 5.2)
+      this.camTarget.set(this.x + 0.2, 1.62, 0.45)
+      this.camOrbit.set(this.camTarget.x + Math.sin(phi) * 2.9, 1.75, this.camTarget.z + Math.cos(phi) * 2.9)
       this.camBase.lerp(this.camOrbit, w)
       this.camLook.lerp(this.camTarget, w)
     }
     this.camera.position.copy(this.camBase)
     this.camera.lookAt(this.camLook)
     this.skyGroup.position.copy(this.camera.position)
+    // إضاءة تعبئة من اتجاه الكاميرا في المقدمة ولقطة الإمساك فقط (الشمس خلف الشخصيات فتظلم الوجوه)
+    const catchW = this.phase === 'stumble' && this.catching ? clamp01(this.catchPhi / 1.2) : 0
+    this.fillLight.position.copy(this.camera.position)
+    this.fillLight.target.position.copy(this.camLook)
+    this.fillLight.target.updateMatrixWorld()
+    this.fillLight.intensity = 1.5 * Math.max(this.introW, catchW)
   }
 
   private moveWorld(speed: number, dt: number): void {

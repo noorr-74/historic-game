@@ -46,39 +46,43 @@ export interface MixamoOptions {
   face?: { src: string; offset: [number, number]; figureBox: [number, number, number, number] }
 }
 
-/** يبني لوح الوجه: قصاصة الصورة تُطابق مستطيل الرأس في المجسم بنفس تعيين الإسقاط، بحافة مموهة */
+/**
+ * يرسم صورة الوجه على سطح الرأس نفسه: ننسخ مثلثات مقدمة الرأس إلى شبكة جلد (SkinnedMesh) فوق الأصلية
+ * بنفس الهيكل العظمي والأوزان، ونعطيها إحداثيات نسيج بالإسقاط الأمامي المتعامد (نفس تعيين التلوين)،
+ * وشفافية لكل رأس تتلاشى عند حافة الوجه وعند الانحناء الجانبي. فتتحرك مع الرأس وتتظلل كباقي الجسم
+ * وتتبع تضاريس الوجه (الأنف والعينان)، بلا لوح مسطح عائم.
+ */
 async function buildFaceDecal(
   fbx: THREE.Object3D,
   mesh: THREE.SkinnedMesh,
   face: NonNullable<MixamoOptions['face']>,
 ): Promise<void> {
-  const head = fbx.getObjectByName('mixamorigHead')
   const geo = mesh.geometry
   const skinIndex = geo.attributes.skinIndex
   const skinWeight = geo.attributes.skinWeight
   const pos = geo.attributes.position
-  if (!head || !skinIndex || !skinWeight) return
+  if (!skinIndex || !skinWeight || !mesh.parent) return
+  if (!geo.attributes.normal) geo.computeVertexNormals()
+  const nor = geo.attributes.normal
   const bones = mesh.skeleton.bones
   const headIdx = bones.findIndex((b) => b.name === 'mixamorigHead')
   geo.computeBoundingBox()
   const g = geo.boundingBox!
+
+  // وزن عظمة الرأس لكل رأس، ومستطيل الرأس من الرؤوس التي يغلب عليها وزن الرأس
+  const headWeight = new Float32Array(pos.count)
   const h = new THREE.Box3()
   const v = new THREE.Vector3()
   for (let i = 0; i < pos.count; i++) {
-    let best = 0
-    let bestW = -1
-    for (let k = 0; k < 4; k++) {
-      const w = skinWeight.getComponent(i, k)
-      if (w > bestW) {
-        bestW = w
-        best = skinIndex.getComponent(i, k)
-      }
-    }
-    if (best === headIdx) h.expandByPoint(v.fromBufferAttribute(pos, i))
+    let w = 0
+    for (let k = 0; k < 4; k++) if (skinIndex.getComponent(i, k) === headIdx) w += skinWeight.getComponent(i, k)
+    headWeight[i] = w
+    if (w > 0.5) h.expandByPoint(v.fromBufferAttribute(pos, i))
   }
   if (h.isEmpty()) return
+  const size = h.getSize(new THREE.Vector3())
 
-  // مستطيل الرأس كنسب داخل الشخصية، ثم بكسلات الصورة الأصلية، ثم القصاصة
+  // قصاصة الصورة الأصلية المقابلة لمستطيل الرأس (نفس تعيين الإسقاط الذي لوّن الجسم)
   const [fx0, fy0, fx1, fy1] = face.figureBox
   const toPx = (x: number, y: number): [number, number] => [
     fx0 + ((x - g.min.x) / (g.max.x - g.min.x)) * (fx1 - fx0),
@@ -89,57 +93,98 @@ async function buildFaceDecal(
   const img = new Image()
   img.src = face.src
   await img.decode()
-  const sx = px0 - face.offset[0]
-  const sy = py0 - face.offset[1]
   const sw = px1 - px0
   const sh = py1 - py0
-  const W = 256
+  const W = 512
   const H = Math.round((W * sh) / sw)
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H)
-  // قناع بيضاوي بحافة مموهة حتى يذوب مع ألوان الرأس المحيطة
-  ctx.globalCompositeOperation = 'destination-in'
-  ctx.save()
-  ctx.translate(W / 2, H * 0.52)
-  ctx.scale(1, H / W)
-  const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, W / 2)
-  grad.addColorStop(0, 'rgba(0,0,0,1)')
-  grad.addColorStop(0.62, 'rgba(0,0,0,1)')
-  grad.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.fillStyle = grad
-  ctx.beginPath()
-  ctx.arc(0, 0, W / 2, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
+  canvas.getContext('2d')!.drawImage(img, px0 - face.offset[0], py0 - face.offset[1], sw, sh, 0, 0, W, H)
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.anisotropy = 4
 
-  // التموضع: وضع الربط (bind) ثابت الآن؛ نحول مركز الواجهة إلى فراغ عظمة الرأس
-  fbx.updateMatrixWorld(true)
-  const size = h.getSize(new THREE.Vector3())
-  const center = h.getCenter(new THREE.Vector3())
-  // أمام أبرز نقطة في الرأس (طرف الأنف) بقليل حتى لا يُدفن أي جزء من اللوح داخل الوجه
-  const frontLocal = new THREE.Vector3(center.x, center.y, h.max.z + 0.012)
-  const world = mesh.localToWorld(frontLocal.clone())
-  const plane = new THREE.Mesh(
-    new THREE.PlaneGeometry(size.x, size.y),
+  const smooth = (a: number, b: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+  }
+  // شفافية الرأس: تتلاشى نحو حافة بيضاوية تحيط بالوجه، وكلما مال السطح بعيدًا عن الكاميرا الأمامية
+  const alphaOf = (i: number): number => {
+    const u = (pos.getX(i) - h.min.x) / size.x
+    const vi = 1 - (pos.getY(i) - h.min.y) / size.y
+    const r = Math.hypot((u - 0.5) / 0.47, (vi - 0.54) / 0.5)
+    return (1 - smooth(0.72, 1.0, r)) * smooth(0.12, 0.6, nor.getZ(i)) * smooth(0.2, 0.6, headWeight[i])
+  }
+
+  const index = geo.index
+  const tris = (index ? index.count : pos.count) / 3
+  const P: number[] = []
+  const N: number[] = []
+  const SI: number[] = []
+  const SW: number[] = []
+  const UV: number[] = []
+  const C: number[] = []
+  // اتجاهات السطح في الشبكة الأصلية مقسومة عند كل مثلث (flat)؛ نوحّدها عند النقاط المتطابقة في الموضع
+  // حتى يظهر الوجه ناعم التظليل بلا خطوط المثلثات، ولا نُزيح المثلثات (الإزاحة المستقلة تفتح شقوقًا بينها)
+  const keyOf = (i: number): string =>
+    `${Math.round(pos.getX(i) * 4000)},${Math.round(pos.getY(i) * 4000)},${Math.round(pos.getZ(i) * 4000)}`
+  const smoothN = new Map<string, [number, number, number]>()
+  for (let i = 0; i < pos.count; i++) {
+    if (headWeight[i] < 0.2) continue
+    const k = keyOf(i)
+    const s = smoothN.get(k) ?? [0, 0, 0]
+    s[0] += nor.getX(i)
+    s[1] += nor.getY(i)
+    s[2] += nor.getZ(i)
+    smoothN.set(k, s)
+  }
+  const push = (i: number): void => {
+    const s = smoothN.get(keyOf(i)) ?? [nor.getX(i), nor.getY(i), nor.getZ(i)]
+    const len = Math.hypot(s[0], s[1], s[2]) || 1
+    P.push(pos.getX(i), pos.getY(i), pos.getZ(i))
+    N.push(s[0] / len, s[1] / len, s[2] / len)
+    for (let k = 0; k < 4; k++) {
+      SI.push(skinIndex.getComponent(i, k))
+      SW.push(skinWeight.getComponent(i, k))
+    }
+    UV.push((pos.getX(i) - h.min.x) / size.x, (pos.getY(i) - h.min.y) / size.y)
+    C.push(1, 1, 1, alphaOf(i))
+  }
+  for (let t = 0; t < tris; t++) {
+    const ids = index
+      ? [index.getX(t * 3), index.getX(t * 3 + 1), index.getX(t * 3 + 2)]
+      : [t * 3, t * 3 + 1, t * 3 + 2]
+    if (ids.every((i) => alphaOf(i) < 0.02)) continue
+    ids.forEach(push)
+  }
+  if (!P.length) return
+
+  const g2 = new THREE.BufferGeometry()
+  g2.setAttribute('position', new THREE.Float32BufferAttribute(P, 3))
+  g2.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3))
+  g2.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4))
+  g2.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4))
+  g2.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2))
+  g2.setAttribute('color', new THREE.Float32BufferAttribute(C, 4))
+  const overlay = new THREE.SkinnedMesh(
+    g2,
     new THREE.MeshLambertMaterial({
       map: tex,
-      transparent: true,
-      depthWrite: false,
+      vertexColors: true,
+      // معتمة مع تلاشي الحواف بتغطية جزئية (MSAA)؛ الشفافية العادية تُظهر خطوط تراكب بين المثلثات
+      alphaToCoverage: true,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     }),
   )
-  plane.position.copy(head.worldToLocal(world))
-  // الوضع الأصلي: اللوح يواجه +z العالمي؛ نحذف دوران العظمة حتى يبقى كذلك
-  plane.quaternion.copy(head.getWorldQuaternion(new THREE.Quaternion()).invert())
-  head.add(plane)
+  overlay.name = 'face-overlay'
+  overlay.frustumCulled = false
+  mesh.parent.add(overlay)
+  overlay.bindMode = mesh.bindMode
+  overlay.bind(mesh.skeleton, mesh.bindMatrix)
+  fbx.updateMatrixWorld(true)
 }
 
 interface FigureImage {
@@ -317,18 +362,24 @@ function isolateArms(root: THREE.Object3D, mesh: THREE.SkinnedMesh): void {
     const el = worldPos(`${side}ForeArm`)
     const wr = worldPos(`${side}Hand`)
     if (!sh || !el || !wr) continue
-    const tip = wr.clone().add(wr.clone().sub(el).normalize().multiplyScalar(0.2))
+    const tip = wr.clone().add(wr.clone().sub(el).normalize().multiplyScalar(0.3))
     const segments: Array<[THREE.Vector3, THREE.Vector3, number]> = [
       [sh, el, 0.19],
       [el, wr, 0.15],
-      [wr, tip, 0.14],
+      [wr, tip, 0.22],
     ]
     const armBones = new Set<number>()
+    const handBones = new Set<number>()
     bones.forEach((b, i) => {
       const n = b.name.replace('mixamorig', '')
       if (n === `${side}Arm` || n === `${side}ForeArm` || n.startsWith(`${side}Hand`)) armBones.add(i)
+      if (n.startsWith(`${side}Hand`)) handBones.add(i)
     })
     for (let i = 0; i < position.count; i++) {
+      // أي رأس يتبع اليد أو أصابعها بوزن واضح يبقى معها كاملًا، وإلا تمتد الأصابع كأعواد رفيعة خلفها
+      let handWeight = 0
+      for (let k = 0; k < 4; k++) if (handBones.has(skinIndex.getComponent(i, k))) handWeight += skinWeight.getComponent(i, k)
+      if (handWeight > 0.25) continue
       v.fromBufferAttribute(position, i)
       mesh.localToWorld(v)
       let near = Infinity
