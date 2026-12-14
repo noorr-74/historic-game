@@ -94,8 +94,25 @@ async function scenes(): Promise<void> {
     ctx.drawImage(bmp, 0, 0)
     const img = ctx.getImageData(0, 0, w, h)
     const d = img.data
-    const isBg = (i: number): boolean =>
-      Math.abs(d[i] - 230) <= 12 && Math.abs(d[i + 1] - 230) <= 12 && Math.abs(d[i + 2] - 230) <= 12
+    // إطار من بكسلين حول الصورة يُعامل خلفية دائمًا (التصغير يترك حافة باهتة تظهر كخط)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) {
+          const i = (y * w + x) * 4
+          d[i] = d[i + 1] = d[i + 2] = 230
+        }
+      }
+    }
+    // الخلفية: رمادي #E6E6E6 بتفاوت صغير، أو رمادي محايد (بلا صبغة) أغمق/أفتح قليلًا لالتقاط خطوط الدرزات الباهتة في الصور المولدة
+    const isBg = (i: number): boolean => {
+      const r = d[i]
+      const g = d[i + 1]
+      const b = d[i + 2]
+      if (Math.abs(r - 230) <= 12 && Math.abs(g - 230) <= 12 && Math.abs(b - 230) <= 12) return true
+      const mx = Math.max(r, g, b)
+      const mn = Math.min(r, g, b)
+      return mx - mn <= 7 && Math.abs((r + g + b) / 3 - 230) <= 40
+    }
     const bg = new Uint8Array(w * h)
     const stack: number[] = []
     const push = (x: number, y: number): void => {
