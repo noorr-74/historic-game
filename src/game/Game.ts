@@ -15,6 +15,7 @@ export interface Hud {
   countdown: number
   doubleLeft: number
   shieldLeft: number
+  loading: boolean
   worldIndex: number
   worldCount: number
   worldName: string
@@ -282,25 +283,25 @@ function facadeMaterial(file: string): THREE.MeshBasicMaterial {
 function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   const g = new THREE.Group()
   if (kind === 'crate') {
-    g.add(sprite('cairo-crate.png', 1.35, 0.082))
+    g.add(sprite('cairo-crate.webp', 1.35, 0.082))
   } else if (kind === 'cart') {
-    g.add(sprite('cairo-cart.png', 2.37, 0.078))
+    g.add(sprite('cairo-cart.webp', 2.37, 0.078))
   } else {
     // المظلة مستطيلة في الصورة، فنمططها رأسيًا ليتسع الانزلاق تحتها (الفتحة حوالي 0.9)
-    g.add(sprite('cairo-awning.png', 2.2, 0.008, 3.1))
+    g.add(sprite('cairo-awning.webp', 2.2, 0.008, 3.1))
   }
   return g
 }
 
 function buildProp(file: string): THREE.Object3D {
   const g = new THREE.Group()
-  g.add(sprite(file, file === 'cairo-palm.png' ? 2.6 : 2.4, 0.008))
+  g.add(sprite(file, file === 'cairo-palm.webp' ? 2.6 : 2.4, 0.008))
   return g
 }
 
 function buildCoin(): THREE.Object3D {
   const g = new THREE.Group()
-  g.add(sprite('coin.png', 0.95))
+  g.add(sprite('coin.webp', 0.95))
   return g
 }
 
@@ -309,7 +310,7 @@ function buildQuestionIcon(): THREE.Object3D {
   const glow = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.3, depthWrite: false }))
   glow.scale.set(1.1, 1.1, 1.1)
   g.add(glow)
-  g.add(sprite('question-book.png', 1.7))
+  g.add(sprite('question-book.webp', 1.7))
   return g
 }
 
@@ -330,6 +331,12 @@ export class Game {
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
   private playerAnim = ''
+  // عدد الموديلات التي لم يكتمل تحميلها بعد (تنجح أو تفشل)؛ زر البدء ينتظر صفرها
+  private pendingModels = 2
+  private modelDone(): void {
+    this.pendingModels = Math.max(0, this.pendingModels - 1)
+    this.emit(true)
+  }
   private introTurn = Math.PI
   private introW = 1
   private skyGroup = new THREE.Group()
@@ -410,13 +417,13 @@ export class Game {
     loadMixamoCharacter({
       model: `${base}assets/models/ali/ali.fbx`,
       animations: {
-        run: `${base}assets/models/anims/run.fbx`,
-        idle: `${base}assets/models/anims/idle.fbx`,
-        angry: `${base}assets/models/anims/ali-angry.fbx`,
+        run: `${base}assets/models/anims/run.json`,
+        idle: `${base}assets/models/anims/idle.json`,
+        angry: `${base}assets/models/anims/ali-angry.json`,
       },
-      frontImage: `${base}assets/models/ali/front.png`,
-      backImage: `${base}assets/models/ali/back.png`,
-      face: { src: `${base}assets/models/ali/face.png`, offset: [312, 0], figureBox: [28, 32, 996, 1502] },
+      frontImage: `${base}assets/models/ali/front.webp`,
+      backImage: `${base}assets/models/ali/back.webp`,
+      face: { src: `${base}assets/models/ali/face.webp`, offset: [312, 0], figureBox: [28, 32, 996, 1502] },
       height: 2.3,
     })
       .then((m) => {
@@ -426,19 +433,20 @@ export class Game {
         m.play('idle', 0)
       })
       .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
+      .finally(() => this.modelDone())
     loadMixamoCharacter({
       model: `${base}assets/models/teacher/teacher.fbx`,
       animations: {
-        run: `${base}assets/models/anims/run.fbx`,
-        idle: `${base}assets/models/anims/idle.fbx`,
-        jump: `${base}assets/models/anims/jump.fbx`,
-        slide: `${base}assets/models/anims/slide.fbx`,
-        trip: `${base}assets/models/anims/trip.fbx`,
+        run: `${base}assets/models/anims/run.json`,
+        idle: `${base}assets/models/anims/idle.json`,
+        jump: `${base}assets/models/anims/jump.json`,
+        slide: `${base}assets/models/anims/slide.json`,
+        trip: `${base}assets/models/anims/trip.json`,
       },
       noLift: ['jump'],
-      frontImage: `${base}assets/models/teacher/front.png`,
-      backImage: `${base}assets/models/teacher/back.png`,
-      face: { src: `${base}assets/models/teacher/face.png`, offset: [312, 0], figureBox: [50, 32, 972, 1502] },
+      frontImage: `${base}assets/models/teacher/front.webp`,
+      backImage: `${base}assets/models/teacher/back.webp`,
+      face: { src: `${base}assets/models/teacher/face.webp`, offset: [312, 0], figureBox: [50, 32, 972, 1502] },
       height: 2.15,
     })
       .then((m) => {
@@ -448,6 +456,7 @@ export class Game {
         m.play('idle', 0)
       })
       .catch((e) => console.warn('teacher model failed, keeping the placeholder', e))
+      .finally(() => this.modelDone())
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1.3, 24, 18),
@@ -724,7 +733,7 @@ export class Game {
     // نخل وطاولات أواني على الرصيفين
     for (let i = 0; i < PROP_COUNT; i++) {
       for (const side of [-1, 1]) {
-        const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'cairo-jars-stall.png' : 'cairo-palm.png'
+        const file = (i + (side > 0 ? 1 : 0)) % 3 === 0 ? 'cairo-jars-stall.webp' : 'cairo-palm.webp'
         const prop = buildProp(file)
         prop.position.set(side * 4.7, 0.1, 32 - i * 14)
         this.scene.add(prop)
@@ -732,7 +741,7 @@ export class Game {
       }
     }
     // واجهات مباني مستوية على جانبي الشارع، تواجه المسار (المنظور تأتي به الكاميرا)
-    const facades = ['cairo-facade-a.png', 'cairo-facade-b.png', 'cairo-facade-c.png']
+    const facades = ['cairo-facade-a.webp', 'cairo-facade-b.webp', 'cairo-facade-c.webp']
     for (let i = 0; i < FACADE_COUNT; i++) {
       for (const side of [-1, 1]) {
         const file = facades[(i * 2 + (side > 0 ? 1 : 0)) % facades.length]
@@ -1428,6 +1437,7 @@ export class Game {
       countdown: this.countdown,
       doubleLeft: Math.ceil(this.doubleT),
       shieldLeft: Math.ceil(this.shieldT),
+      loading: this.pendingModels > 0,
       worldIndex: this.worldIndex,
       worldCount: this.worldCount,
       worldName: WORLD_THEMES[Math.min(this.worldIndex, WORLD_THEMES.length - 1)].name,

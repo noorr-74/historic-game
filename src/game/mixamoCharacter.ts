@@ -363,6 +363,26 @@ function isolateArms(root: THREE.Object3D, mesh: THREE.SkinnedMesh): void {
   skinWeight.needsUpdate = true
 }
 
+interface PackedClip {
+  name: string
+  duration: number
+  times: number[]
+  tracks: Array<{ n: string; q: boolean; v: number[] }>
+}
+
+/** حركة من JSON المضغوط (src/dev/convert.ts) أو من FBX مباشرة */
+async function loadClip(loader: FBXLoader, url: string): Promise<THREE.AnimationClip | null> {
+  if (!url.endsWith('.json')) return (await loader.loadAsync(url)).animations[0] ?? null
+  const j = (await (await fetch(url)).json()) as PackedClip
+  const tracks = j.tracks.map((t) =>
+    t.q ? new THREE.QuaternionKeyframeTrack(t.n, j.times, t.v) : new THREE.VectorKeyframeTrack(t.n, j.times, t.v),
+  )
+  return new THREE.AnimationClip(j.name, j.duration, tracks)
+}
+
+// حركات مقصوصة من مقاطع طويلة؛ تتكرر ذهابًا وإيابًا (ping-pong) فلا تظهر قفزة عند الإعادة
+const PINGPONG = new Set(['idle', 'angry', 'ali-angry'])
+
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
   const loader = new FBXLoader()
   const [fbx, front, back] = await Promise.all([
@@ -418,9 +438,9 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
   const mixer = new THREE.AnimationMixer(fbx)
   const actions: Record<string, THREE.AnimationAction> = {}
   const entries = Object.entries(opts.animations)
-  const clips = await Promise.all(entries.map(([, url]) => loader.loadAsync(url)))
+  const clips = await Promise.all(entries.map(([, url]) => loadClip(loader, url)))
   entries.forEach(([name], i) => {
-    const clip = clips[i].animations[0]
+    const clip = clips[i]
     if (!clip) return
     clip.name = name
     // نثبّت الورك أفقيًا (x وz) عند أول إطار ونترك الارتفاع: اللعبة هي التي تحرك العالم،
@@ -459,7 +479,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
         next.setLoop(THREE.LoopOnce, 1)
         next.clampWhenFinished = true
       } else {
-        next.setLoop(THREE.LoopRepeat, Infinity)
+        next.setLoop(PINGPONG.has(name) ? THREE.LoopPingPong : THREE.LoopRepeat, Infinity)
         next.clampWhenFinished = false
       }
       next.timeScale = options?.timeScale ?? 1

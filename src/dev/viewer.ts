@@ -69,37 +69,6 @@ function describe(root: THREE.Object3D): string {
   return `triangles ${Math.round(tris)} | skinned meshes ${skinned} | bones ${bones}<br>${names.join(', ')}`
 }
 
-// فحص حركات: /viewer.html?inspect=jump,slide,trip  (تقرأ /assets/models/anims/<name>.fbx)
-const inspect = params.get('inspect')
-if (inspect) {
-  const lines: string[] = []
-  for (const name of inspect.split(',')) {
-    try {
-      const a = await new FBXLoader().loadAsync(`/assets/models/anims/${name}.fbx`)
-      const clip = a.animations[0]
-      const hips = clip.tracks.find((t) => t.name === 'mixamorigHips.position')
-      let motion = ''
-      if (hips) {
-        const v = hips.values
-        const r = [0, 1, 2].map((c) => {
-          let mn = Infinity
-          let mx = -Infinity
-          for (let i = c; i < v.length; i += 3) {
-            mn = Math.min(mn, v[i])
-            mx = Math.max(mx, v[i])
-          }
-          return `${mn.toFixed(2)}..${mx.toFixed(2)}`
-        })
-        motion = `hips x ${r[0]} | y ${r[1]} | z ${r[2]}`
-      }
-      lines.push(`${name}: ${clip.duration.toFixed(2)}s, ${clip.tracks.length} tracks, ${motion}`)
-    } catch (e) {
-      lines.push(`${name}: ERROR ${String(e)}`)
-    }
-  }
-  info.innerHTML = lines.join('<br>')
-}
-
 try {
   const charName = params.get('char')
   if (charName) {
@@ -107,12 +76,12 @@ try {
     const c = await loadMixamoCharacter({
       model: `/assets/models/${charName}/${charName}.fbx`,
       animations: Object.fromEntries(
-        ['run', 'idle', 'jump', 'slide', 'trip', 'ali-angry'].map((n) => [n, `/assets/models/anims/${n}.fbx`]),
+        ['run', 'idle', 'jump', 'slide', 'trip', 'ali-angry'].map((n) => [n, `/assets/models/anims/${n}.json`]),
       ),
-      frontImage: `/assets/models/${charName}/front.png`,
-      backImage: `/assets/models/${charName}/back.png`,
+      frontImage: `/assets/models/${charName}/front.webp`,
+      backImage: `/assets/models/${charName}/back.webp`,
       face: {
-        src: `/assets/models/${charName}/face.png`,
+        src: `/assets/models/${charName}/face.webp`,
         offset: [312, 0],
         figureBox: charName === 'ali' ? [28, 32, 996, 1502] : [50, 32, 972, 1502],
       },
@@ -185,7 +154,7 @@ try {
     frame(gltf.scene, `${describe(gltf.scene)} | vertex colors: ${colored}`)
   }
 } catch (e) {
-  if (!inspect) info.textContent = 'load error: ' + String(e)
+  info.textContent = 'load error: ' + String(e)
 }
 
 renderer.setAnimationLoop(() => {

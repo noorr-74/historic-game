@@ -26,7 +26,7 @@ const ar = (n: number): string => n.toLocaleString('ar-EG')
 
 const INITIAL_HUD: Hud = {
   phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
-  worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0,
+  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0,
 }
 
 export default function App() {
@@ -129,7 +129,9 @@ export default function App() {
         <div className="overlay ready">
           <h1>لعبة التاريخ</h1>
           <p>نموذج تجريبي لآلية الجري</p>
-          <button onClick={() => gameRef.current?.start()}>ابدأ</button>
+          <button disabled={hud.loading} onClick={() => gameRef.current?.start()}>
+            {hud.loading ? 'جاري التحميل…' : 'ابدأ'}
+          </button>
         </div>
       )}
 

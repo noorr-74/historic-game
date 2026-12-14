@@ -71,6 +71,7 @@ body {
 }
 .overlay h1 { margin: 0; font-size: 34px; }
 .overlay p { margin: 0 0 8px; font-size: 18px; opacity: 0.9; }
+.overlay button:disabled { opacity: 0.6; }
 .overlay button {
   font: inherit; font-size: 22px; font-weight: 800; padding: 12px 40px;
   border: 0; border-radius: 14px; background: #f2b429; color: #3a2400;
