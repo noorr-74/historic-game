@@ -80,7 +80,9 @@ const SCENES = [
 ]
 
 async function scenes(): Promise<void> {
+  const onlyScenes = new URLSearchParams(location.search).get('only') ?? ''
   for (const name of SCENES) {
+    if (onlyScenes && !onlyScenes.split(',').map((s) => 'scene-' + s).includes(name)) continue
     const res = await fetch(`/assets/scenes-src/${name}.png`)
     const bmp = await createImageBitmap(await res.blob())
     const w = bmp.width
@@ -123,7 +125,7 @@ async function scenes(): Promise<void> {
     // نطاق الحافة: بكسلات ليست خلفية لكنها ضمن 3 بكسل من الخلفية
     let dist = new Uint8Array(w * h) // 0 = خلفية
     for (let p = 0; p < w * h; p++) dist[p] = bg[p] ? 0 : 255
-    for (let pass = 1; pass <= 3; pass++) {
+    for (let pass = 1; pass <= 5; pass++) {
       const next = dist.slice()
       for (let y = 1; y < h - 1; y++) {
         for (let x = 1; x < w - 1; x++) {
@@ -134,20 +136,14 @@ async function scenes(): Promise<void> {
       }
       dist = next
     }
+    // نأكل 3 بكسل من حافة الشخصية (بكسلات الحافة ممزوجة برمادي الخلفية فتظهر كخط رمادي)، ثم نخفف الحافة تدريجيًا
+    const edgeAlpha = [0, 0, 0, 0, 0.45, 0.8]
     for (let p = 0; p < w * h; p++) {
       const i = p * 4
-      if (dist[p] === 0) {
-        d[i + 3] = 0
-      } else if (dist[p] < 255) {
-        const dd = Math.max(Math.abs(d[i] - 230), Math.abs(d[i + 1] - 230), Math.abs(d[i + 2] - 230))
-        const a = Math.min(1, Math.max(0, (dd - 4) / 44))
-        if (a < 0.999) {
-          for (let k = 0; k < 3; k++) d[i + k] = Math.max(0, Math.min(255, Math.round((d[i + k] - (1 - a) * 230) / Math.max(a, 0.2))))
-        }
-        d[i + 3] = Math.round(a * 255)
-      }
-    }
-    ctx.putImageData(img, 0, 0)
+      const k = dist[p]
+      if (k === 255) continue
+      d[i + 3] = Math.round((edgeAlpha[k] ?? 1) * 255)
+    }    ctx.putImageData(img, 0, 0)
     const webp: Blob = await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('toBlob'))), 'image/webp', 0.9))
     await save(`assets/scenes/${name.replace('scene-', '')}.webp`, webp)
     log(`${name}: ${w}x${h} -> ${(webp.size / 1024).toFixed(0)}KB`)
