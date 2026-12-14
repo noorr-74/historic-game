@@ -144,3 +144,7 @@ body {
 /* هزّة خفيفة للصورة وقت الإمساك */
 .catch-card { animation: card-in 0.3s ease-out both, card-zoom 3.6s linear both, card-shake 0.55s 0.6s ease-in-out 3; }
 @keyframes card-shake { 0%, 100% { rotate: 0deg; } 25% { rotate: -1.6deg; } 75% { rotate: 1.6deg; } }
+
+/* صيحة محمد علي لما يجري خلف المدرس بعد التعثر عند الحافة */
+.bubble-edge { left: 50%; top: 24%; max-width: 70%; translate: -50% 0; animation: bubble-pop 0.28s ease-out both; }
+.bubble-edge::after { left: 50%; bottom: -8px; margin-left: -9px; }

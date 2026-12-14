@@ -31,13 +31,15 @@ const CATCH_LINES: Array<{ ali: string; teacher: string }> = [
   { ali: 'قلت لك مفيش مفر يا مهيب! أنا اللي حكمت مصر!', teacher: 'حاضر يا باشا.. هراجع الدرس تاني!' },
   { ali: 'مين يقدر يوقف محمد علي يا مهيب؟! ولا حد!', teacher: 'أنا يا باشا.. بس مش دلوقتي!' },
 ]
+// صيحات محمد علي لما يجري خلف المدرس بعد تعثره عند حافة الطريق
+const EDGE_LINES = ['استنى يا مهيب! مش هتفلت مني!', 'رايح فين يا مهيب؟! أنا وراك!', 'وقّف يا مهيب.. لسه الحساب!']
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 
 const ar = (n: number): string => n.toLocaleString('ar-EG')
 
 const INITIAL_HUD: Hud = {
   phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
-  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0, catchT: -1,
+  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0, catchT: -1, bumpT: -1,
 }
 
 export default function App() {
@@ -136,6 +138,13 @@ export default function App() {
     wasCatching.current = catching
   }, [catching])
   const lines = CATCH_LINES[lineIdx % CATCH_LINES.length]
+  const [edgeIdx, setEdgeIdx] = useState(0)
+  const edgeOn = hud.bumpT >= 0
+  const wasEdge = useRef(false)
+  useEffect(() => {
+    if (edgeOn && !wasEdge.current) setEdgeIdx(Math.floor(Math.random() * EDGE_LINES.length))
+    wasEdge.current = edgeOn
+  }, [edgeOn])
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
   const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete'
@@ -170,6 +179,10 @@ export default function App() {
 
       {scenesOk && hud.catchT >= 0.6 && <div className="catch-dim" />}
       {catchCard && <img key={catchCard.img} className="catch-card" src={sceneUrl(catchCard.img)} alt="" />}
+      {edgeOn && hud.bumpT >= 0.5 && hud.bumpT < 2.3 && (
+        <div key={'e' + edgeIdx} className="bubble bubble-edge">{EDGE_LINES[edgeIdx % EDGE_LINES.length]}</div>
+      )}
+
       {catchCard && hud.catchT >= 1.3 && hud.catchT < 3.1 && (
         <div key={'a' + lineIdx} className="bubble bubble-ali">{lines.ali}</div>
       )}

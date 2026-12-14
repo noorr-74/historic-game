@@ -23,6 +23,8 @@ export interface Hud {
   finalLeft: number
   /** ثواني لقطة الإمساك (مقرّبة لعُشر الثانية) أو -1 خارجها؛ تعرض الواجهة صور الإمساك حسبها */
   catchT: number
+  /** ثواني ظهور محمد علي بعد تعثر الحافة (مقرّبة لعُشر الثانية) أو -1 خارجها */
+  bumpT: number
 }
 
 export interface WorldTheme {
@@ -64,6 +66,10 @@ const LANES = [-2, 0, 2]
 // العوائق تظهر أبعد بنحو 3 ثوانٍ من السرعة الحالية (كانت 110): مسافة الظهور وكثافة الضباب وقبة السماء مرتبطة ببعضها
 const SPAWN_Z = -155
 const DESPAWN_Z = 14
+// تعثر الحافة: مدة التمايل، المدة الكلية لظهور محمد علي، والفاصل بين مرتين متتاليتين
+const BUMP_STAGGER = 0.8
+const BUMP_TOTAL = 2.9
+const BUMP_COOLDOWN = 4.5
 const ROW_GAP = 13
 // أول صف عوائق يصل للاعب بعد هذه الثواني من بدء الجري، أي قبل أول سؤال (7.5 ث)
 const FIRST_ROW_SECONDS = 3.0
@@ -327,7 +333,7 @@ export class Game {
   private ali: Rig = buildAli()
   // مراحل ظهور محمد علي: intro (يلوّح بقبضته قبل الانطلاق)، chase (يجري خلفنا ويتخلّف حتى يخرج من الكادر)،
   // gone (خارج الكادر)، arrive/grab/leave (لقطة الإمساك)
-  private aliMode: 'intro' | 'chase' | 'gone' | 'arrive' | 'grab' | 'leave' = 'intro'
+  private aliMode: 'intro' | 'chase' | 'gone' | 'arrive' | 'grab' | 'leave' | 'bump' = 'intro'
   private aliT = 0
   private catchPhi = 0
   // موديل محمد علي الحقيقي (FBX من Mixamo، ملوّن من التصميم المعتمد). إلى أن يكتمل تحميله
@@ -544,6 +550,7 @@ export class Game {
 
   // سقطة عادية قصيرة تخصم محاولة. إذا نفدت المحاولات يمسك محمد علي بالمدرس (لقطة الإمساك) ثم تنتهي الجولة
   private startStumble(): void {
+    this.endBump()
     this.catching = this.lives <= 0
     // السقطة العادية: وقوع (0.4 ث) ثم استلقاء قصير ثم قيام والعودة للجري
     this.stumbleDur = this.catching ? STUMBLE_SECONDS : 1.05
@@ -801,6 +808,9 @@ export class Game {
     this.coinCount = 0
     this.worldTime = 0
     this.nextQuestion = 0
+    this.bumpT = -1
+    this.bumpCool = 0
+    this.bumpDir = 0
     // صفوف عوائق أولية: أول صف يصل بعد FIRST_ROW_SECONDS من بدء الجري (قبل أول سؤال)، وتتوالى بنفس الفاصل
     // حتى مسافة الظهور؛ ثم يكمل التوليد المعتاد بفاصل متصل (rowDistance يحفظ الفرق عن SPAWN_Z)
     this.quietRows = 0
@@ -875,7 +885,45 @@ export class Game {
   }
   private moveLane(dir: number): void {
     if (!this.canControl()) return
-    this.lane = Math.max(0, Math.min(2, this.lane + dir))
+    const next = this.lane + dir
+    // محاولة الخروج من آخر مسار: يتعثر المدرس (بلا سقوط ولا خسارة محاولة) ويظهر محمد علي يجري خلفه ثم يتخلّف
+    if (next < 0 || next > 2) {
+      this.startBump(dir)
+      return
+    }
+    this.lane = next
+  }
+
+  // ---------- تعثر الحافة ----------
+  private bumpT = -1
+  private bumpDir = 0
+  private bumpCool = 0
+  private startBump(dir: number): void {
+    if (this.phase !== 'running' || this.bumpT >= 0 || this.bumpCool > 0) return
+    this.bumpT = 0
+    this.bumpDir = dir
+    this.bumpCool = BUMP_COOLDOWN
+    if (this.aliMode === 'gone') {
+      const a = this.ali
+      this.aliMode = 'bump'
+      a.root.visible = true
+      a.root.position.set(this.x - dir * 1.2, 0, 9)
+      a.root.rotation.set(0, 0, 0)
+      a.body.rotation.set(0, 0, 0)
+      if (a.smile) a.smile.visible = false
+      if (a.shout) a.shout.visible = true
+    }
+  }
+  private endBump(): void {
+    this.bumpT = -1
+    if (this.aliMode === 'bump') {
+      this.aliMode = 'gone'
+      this.ali.root.visible = false
+    }
+  }
+  /** نبضة التعثر 0..1..0 خلال أول BUMP_STAGGER ثانية */
+  private bumpPulse(): number {
+    return this.bumpT >= 0 && this.bumpT < BUMP_STAGGER ? Math.sin((Math.PI * this.bumpT) / BUMP_STAGGER) : 0
   }
   private jump(): void {
     if (!this.canControl() || this.y > 0.01) return
@@ -929,7 +977,13 @@ export class Game {
 
     const moving = this.phase === 'running'
     if (moving) this.speedFactor = Math.min(1, this.speedFactor + dt / 3.5)
-    const speed = moving ? this.speedAt(this.worldTime) * this.speedFactor : 0
+    if (this.bumpCool > 0) this.bumpCool -= dt
+    if (this.bumpT >= 0) {
+      this.bumpT += dt
+      if (this.bumpT >= BUMP_TOTAL) this.endBump()
+    }
+    // التعثر يبطّئ الجري لحظة فيقترب محمد علي
+    const speed = moving ? this.speedAt(this.worldTime) * this.speedFactor * (1 - 0.35 * this.bumpPulse()) : 0
 
     if (this.phase === 'stumble') {
       this.stumbleT += dt
@@ -993,7 +1047,7 @@ export class Game {
     }
     if (this.invuln > 0) this.invuln -= dt
     this.player.root.position.x = this.x
-    this.player.root.position.y = this.y + this.hang
+    this.player.root.position.y = this.y + this.hang + 0.1 * Math.abs(Math.sin(this.bumpPulse() * Math.PI * 2))
     this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
     // الدرع يومض في آخر ثانيتين
     this.shieldMesh.visible = this.shieldT > 2 || (this.shieldT > 0 && Math.floor(this.shieldT * 8) % 2 === 0)
@@ -1112,13 +1166,15 @@ export class Game {
     m.pose('Neck', dejected ? [0.12, 0, 0] : null)
     m.pose('Spine1', dejected ? [0.15, 0, 0] : null)
     m.pose('Spine2', null)
-    m.root.rotation.z = dejected ? Math.sin(now * 2.2) * 0.07 : 0
+    // التعثر عند الحافة: يميل ناحية الحافة ثم يعتدل (بلا سقوط)
+    const bump = this.phase === 'running' ? this.bumpPulse() : 0
+    m.root.rotation.z = (dejected ? Math.sin(now * 2.2) * 0.07 : 0) - this.bumpDir * 0.42 * bump
 
     // المقدمة: يقف المدرس ووجهه للكاميرا (دوران كامل حول Y)، وعند الانطلاق يلف ويجري
     const facing = (this.phase === 'ready' || this.phase === 'countdown') && !this.sceneMode
     if (this.sceneMode && this.phase === 'ready') this.introTurn = 0
     this.introTurn += ((facing ? Math.PI : 0) - this.introTurn) * Math.min(1, dt * 9)
-    m.root.rotation.y = this.introTurn
+    m.root.rotation.y = this.introTurn + this.bumpDir * 0.3 * bump
     m.update(dt)
   }
 
@@ -1177,6 +1233,20 @@ export class Game {
       a.body.position.y = Math.abs(Math.sin(now * 7)) * 0.05
       a.legL.rotation.x = Math.sin(now * 7) * 0.12
       a.legR.rotation.x = -Math.sin(now * 7) * 0.12
+    } else if (this.aliMode === 'bump') {
+      // يدخل من خلف الكاميرا ويجري خلف المدرس مباشرة، ثم يتخلّف ويخرج من الكادر لما يسبقه المدرس
+      const e = Math.max(0, this.bumpT)
+      a.root.visible = true
+      a.root.rotation.y += (0 - a.root.rotation.y) * Math.min(1, dt * 10)
+      a.armR.rotation.z = 0
+      a.head.rotation.y = 0
+      a.root.position.x += (this.x - this.bumpDir * 1.2 - a.root.position.x) * Math.min(1, dt * 6)
+      this.runPose(a, t * 16)
+      let z: number
+      if (e < 0.45) z = 9 - 6 * ease(e / 0.45)
+      else if (e < 1.9) z = 3 + Math.sin(e * 5) * 0.12
+      else z = 3 + 11 * ease((e - 1.9) / 0.9)
+      a.root.position.z = z
     } else if (this.aliMode === 'chase') {
       // يلتفت ناحية الجري ويركض بسرعة أقل من العالم فيبتعد عن الكادر ناحية الكاميرا
       a.root.rotation.y += (0 - a.root.rotation.y) * Math.min(1, dt * 10)
@@ -1504,6 +1574,7 @@ export class Game {
       final: this.stage === 'final',
       finalLeft: Math.max(0, Math.ceil(FINAL_SECONDS - this.finalTime)),
       catchT: this.phase === 'stumble' && this.catching ? Math.floor(this.stumbleT * 10) / 10 : -1,
+      bumpT: this.bumpT >= 0 && this.aliMode === 'bump' ? Math.floor(this.bumpT * 10) / 10 : -1,
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return
