@@ -172,8 +172,8 @@ interface QuestionIcon {
 }
 
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
-// ارتفاع العائق الذي يجب القفز فوقه (cart/crate) أو ما يلزم الانزلاق تحته (barrier)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 3.4, cart: 2.0 }
+// ارتفاع العائق الذي يجب القفز فوقه (cart/crate). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 1.15, cart: 2.0 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
 const sphere = new THREE.SphereGeometry(1, 16, 12)
@@ -333,6 +333,7 @@ function buildObstacle(kind: ObstacleKind): THREE.Object3D {
     g.add(sprite('cairo-crate.webp', 1.35, 0.082))
   } else if (kind === 'cart') {
     // عربة المرجع الجديدة بظلها المرسوم تحتها (نسبة الصورة 1.5:1)
+    g.add(buildShadow(3.3, 1.5, 0.04, 0.85))
     g.add(sprite('world/cart-new.webp', 2.7, 0.06, 1.8, true))
   } else {
     // المظلة بقوائمها: ارتفاعها يترك فتحة انزلاق حوالي 0.9 تحتها
@@ -1630,7 +1631,7 @@ export class Game {
       const p = o.mesh.position
       if (Math.abs(p.x - this.x) > 1.0 || Math.abs(p.z) > o.depth / 2 + 0.3) continue
       const hit =
-        o.kind === 'barrier' ? this.slideT <= 0 : this.y < OBSTACLE_HEIGHT[o.kind]
+        o.kind === 'barrier' ? this.slideT <= 0 && this.y < OBSTACLE_HEIGHT.barrier : this.y < OBSTACLE_HEIGHT[o.kind]
       if (hit && this.shieldT > 0) {
         // الدرع يمتص اصطدامًا واحدًا ثم يختفي (والعائق يتحطم)
         this.scene.remove(o.mesh)

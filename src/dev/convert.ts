@@ -173,7 +173,7 @@ async function scenes(): Promise<void> {
  * key: all = حذف الرمادي #E6E6E6 من كل الحواف، top = من الأعلى فقط (الواجهات تتكرر أفقيًا فلا نثقب جانبيها)،
  * topsides = الأعلى والجانبان (الخلفية: أسفلها ضباب رملي)، none = ملء كامل (بلاطات)
  */
-const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number]> = [
+const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number, boolean?]> = [
   ['facade-1', 'top', 0.84],
   ['facade-2', 'top', 0.84],
   ['facade-3', 'top', 0.84],
@@ -182,8 +182,8 @@ const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number]> = [
   ['awning-red', 'all', 0.88],
   ['awning-teal', 'all', 0.88],
   ['lantern-set', 'all', 0.88],
-  ['copper-stall', 'all', 0.88],
-  ['cart-new', 'all', 0.88],
+  ['copper-stall', 'all', 0.88, true],
+  ['cart-new', 'all', 0.88, true],
   ['ground-cobble', 'none', 0.86],
   ['sidewalk-stone', 'none', 0.86],
   ['backdrop-citadel', 'topsides', 0.86],
@@ -191,7 +191,7 @@ const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number]> = [
 
 async function world(): Promise<void> {
   const only = new URLSearchParams(location.search).get('only')?.split(',')
-  for (const [name, key, q] of WORLD) {
+  for (const [name, key, q, killGray] of WORLD) {
     if (only && !only.includes(name)) continue
     const bmp = await createImageBitmap(await (await fetch(`/assets/world-src/${name}.png`)).blob())
     const w = bmp.width
@@ -272,6 +272,16 @@ async function world(): Promise<void> {
         const k = dist[p]
         if (k === 255) continue
         d[p * 4 + 3] = Math.round((edgeAlpha[k] ?? 1) * 255)
+      }
+      // الظل المرسوم تحت القطعة رمادي محايد فيظهر أبيض باهتًا على المشهد؛ نحذف كل رمادي محايد (اللعبة ترسم ظلها بنفسها)
+      if (killGray) {
+        for (let p = 0; p < w * h; p++) {
+          const i = p * 4
+          const mx = Math.max(d[i], d[i + 1], d[i + 2])
+          const mn = Math.min(d[i], d[i + 1], d[i + 2])
+          const avg = (d[i] + d[i + 1] + d[i + 2]) / 3
+          if (mx - mn <= 16 && avg > 30 && avg < 250) d[i + 3] = 0
+        }
       }
       ctx.putImageData(img, 0, 0)
     }
