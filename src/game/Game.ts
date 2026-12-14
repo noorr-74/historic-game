@@ -65,6 +65,8 @@ const LANES = [-2, 0, 2]
 const SPAWN_Z = -155
 const DESPAWN_Z = 14
 const ROW_GAP = 13
+// أول صف عوائق يصل للاعب بعد هذه الثواني من بدء الجري، أي قبل أول سؤال (7.5 ث)
+const FIRST_ROW_SECONDS = 3.0
 const BASE_SPEED = 15
 // السرعة ترتفع تدريجيًا خلال الدقيقة: 15 في البداية إلى 15 × 1.45 ≈ 21.8 عند نهايتها
 const SPEED_RAMP = 0.45
@@ -799,8 +801,19 @@ export class Game {
     this.coinCount = 0
     this.worldTime = 0
     this.nextQuestion = 0
-    this.rowDistance = ROW_GAP
-    this.quietRows = 3
+    // صفوف عوائق أولية: أول صف يصل بعد FIRST_ROW_SECONDS من بدء الجري (قبل أول سؤال)، وتتوالى بنفس الفاصل
+    // حتى مسافة الظهور؛ ثم يكمل التوليد المعتاد بفاصل متصل (rowDistance يحفظ الفرق عن SPAWN_Z)
+    this.quietRows = 0
+    this.rowDistance = 0
+    {
+      let z = -this.predictDistance(FIRST_ROW_SECONDS)
+      let last = z
+      for (; z > SPAWN_Z; z -= ROW_GAP) {
+        this.spawnRow(z)
+        last = z
+      }
+      this.rowDistance = last - SPAWN_Z
+    }
     this.lane = 1
     this.x = 0
     this.y = 0
