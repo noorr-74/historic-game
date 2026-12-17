@@ -189,11 +189,119 @@ const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number, boolean
   ['backdrop-citadel', 'topsides', 0.86],
 ]
 
+/**
+ * صور نهاية الجولة والليل (design/proposals/round، أمر 015). نفس مفاتيح WORLD.
+ * القلعة بالليل فيها خربشة داكنة على القبتين من التوليد؛ نرممها (ROUND_FIX) قبل حذف الخلفية.
+ */
+const ROUND: Array<[string, 'all' | 'top' | 'topsides' | 'none', number, boolean?]> = [
+  ['win-teacher', 'all', 0.9],
+  ['win-ali', 'all', 0.9],
+  ['magnet-pickup', 'all', 0.9],
+  ['lantern-glow', 'all', 0.9],
+  ['teaser-ali-eyes', 'none', 0.88],
+  ['backdrop-citadel-night', 'topsides', 0.86],
+]
+// مستطيلات الترميم [x0, y0, x1, y1] لكل صورة (قيست بخريطة البكسلات الداكنة)
+const ROUND_FIX: Record<string, Array<[number, number, number, number]>> = {
+  'backdrop-citadel-night': [
+    [1015, 326, 1130, 366],
+    [1066, 557, 1092, 567],
+  ],
+}
+
+/**
+ * يرمم الخربشة: البكسلات الأغمق كثيرًا من وسيط المستطيل، بعيدًا عن حافة السماء بـ3 بكسل على الأقل
+ * (حتى لا نلمس تنعيم حافة القبة)، ثم يملؤها بمتوسط جيرانها السليمة طبقة بعد طبقة.
+ */
+function inpaint(d: Uint8ClampedArray, w: number, boxes: Array<[number, number, number, number]>): number {
+  let fixed = 0
+  const lumAt = (x: number, y: number): number => {
+    const i = (y * w + x) * 4
+    return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]
+  }
+  const isSky = (x: number, y: number): boolean => {
+    const i = (y * w + x) * 4
+    return Math.abs(d[i] - 230) < 12 && Math.abs(d[i + 1] - 230) < 12 && Math.abs(d[i + 2] - 230) < 12
+  }
+  for (const [x0, y0, x1, y1] of boxes) {
+    const bw = x1 - x0
+    const bh = y1 - y0
+    const lums: number[] = []
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (!isSky(x, y)) lums.push(lumAt(x, y))
+    lums.sort((a, b) => a - b)
+    const median = lums[Math.floor(lums.length / 2)] ?? 128
+    const bad = new Uint8Array(bw * bh)
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        if (isSky(x, y) || lumAt(x, y) >= 0.6 * median) continue
+        let nearSky = false
+        for (let k = 1; k <= 2 && !nearSky; k++) nearSky = isSky(x + k, y) || isSky(x, y - k) || isSky(x + k, y - k)
+        if (!nearSky) bad[(y - y0) * bw + (x - x0)] = 1
+      }
+    }
+    // نوسّع القناع بكسلًا لالتقاط الحافة الباهتة حول الخربشة
+    const grown = bad.slice()
+    for (let y = y0 + 1; y < y1 - 1; y++) {
+      for (let x = x0 + 1; x < x1 - 1; x++) {
+        const k = (y - y0) * bw + (x - x0)
+        if (bad[k] || isSky(x, y) || lumAt(x, y) >= 0.85 * median) continue
+        if (bad[k - 1] || bad[k + 1] || bad[k - bw] || bad[k + bw]) grown[k] = 1
+      }
+    }
+    bad.set(grown)
+    for (let pass = 0; pass < 40; pass++) {
+      const next = bad.slice()
+      let left = 0
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const k = (y - y0) * bw + (x - x0)
+          if (!bad[k]) continue
+          let sr = 0
+          let sg = 0
+          let sb = 0
+          let n = 0
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = x + dx
+              const ny = y + dy
+              const inside = nx >= x0 && nx < x1 && ny >= y0 && ny < y1
+              if (inside && bad[(ny - y0) * bw + (nx - x0)]) continue
+              const j = (ny * w + nx) * 4
+              sr += d[j]
+              sg += d[j + 1]
+              sb += d[j + 2]
+              n++
+            }
+          }
+          if (n >= 3) {
+            const i = (y * w + x) * 4
+            d[i] = sr / n
+            d[i + 1] = sg / n
+            d[i + 2] = sb / n
+            next[k] = 0
+            fixed++
+          } else left++
+        }
+      }
+      bad.set(next)
+      if (!left) break
+    }
+  }
+  return fixed
+}
+
 async function world(): Promise<void> {
+  await keyed(WORLD, 'world-src', 'world')
+}
+async function round(): Promise<void> {
+  await keyed(ROUND, 'round-src', 'round')
+}
+
+async function keyed(list: typeof WORLD, srcDir: string, destDir: string): Promise<void> {
   const only = new URLSearchParams(location.search).get('only')?.split(',')
-  for (const [name, key, q, killGray] of WORLD) {
+  for (const [name, key, q, killGray] of list) {
     if (only && !only.includes(name)) continue
-    const bmp = await createImageBitmap(await (await fetch(`/assets/world-src/${name}.png`)).blob())
+    const bmp = await createImageBitmap(await (await fetch(`/assets/${srcDir}/${name}.png`)).blob())
     const w = bmp.width
     const h = bmp.height
     const c = document.createElement('canvas')
@@ -201,6 +309,12 @@ async function world(): Promise<void> {
     c.height = h
     const ctx = c.getContext('2d')!
     ctx.drawImage(bmp, 0, 0)
+    const fix = ROUND_FIX[name]
+    if (fix) {
+      const img = ctx.getImageData(0, 0, w, h)
+      log(`${name}: رممت ${inpaint(img.data, w, fix)} بكسل`)
+      ctx.putImageData(img, 0, 0)
+    }
     if (key !== 'none') {
       const img = ctx.getImageData(0, 0, w, h)
       const d = img.data
@@ -286,7 +400,7 @@ async function world(): Promise<void> {
       ctx.putImageData(img, 0, 0)
     }
     const webp: Blob = await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('toBlob'))), 'image/webp', q))
-    await save(`assets/world/${name}.webp`, webp)
+    await save(`assets/${destDir}/${name}.webp`, webp)
     log(`${name}: ${w}x${h} -> ${(webp.size / 1024).toFixed(0)}KB`)
   }
 }
@@ -348,6 +462,7 @@ try {
   if (jobs.includes('anims')) await anims()
   if (jobs.includes('scenes')) await scenes()
   if (jobs.includes('world')) await world()
+  if (jobs.includes('round')) await round()
   log('تم.')
 } catch (e) {
   log('خطأ: ' + String(e))

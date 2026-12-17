@@ -1,29 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Game, MAX_LIVES, WORLD_SECONDS, type Hud, type RewardKind } from './game/Game'
+import {
+  FINISH_CARDS_AT,
+  Game,
+  MAX_LIVES,
+  QUESTION_COUNT,
+  STAGES,
+  type Hud,
+  type RewardKind,
+} from './game/Game'
+import { UNIT, type Question } from './content/questions'
+import * as progress from './progress'
+import { Fireworks } from './ui/Fireworks'
+import { CountUp } from './ui/CountUp'
 
 const REWARD_TEXT: Record<RewardKind, string> = {
-  double: 'دبل السكور ١٠ ثوانٍ!',
+  magnet: 'مغناطيس! العملات جاية لك',
   life: 'محاولة إضافية!',
   shield: 'درع حماية!',
 }
 
-interface Question {
-  text: string
-  choices: string[]
-  correct: number
-}
-
-// أسئلة تجريبية فقط لاختبار الآلية. الأسئلة الحقيقية يزودنا بها المدرس.
-const SAMPLE_QUESTIONS: Question[] = [
-  { text: 'في أي عام بدأت الحملة الفرنسية على مصر؟', choices: ['١٧٨٩ م', '١٧٩٨ م', '١٨٠١ م', '١٨٠٥ م'], correct: 1 },
-  { text: 'سؤال تجريبي رقم ٢: اختر الإجابة الأولى.', choices: ['الإجابة الأولى', 'الإجابة الثانية', 'الإجابة الثالثة', 'الإجابة الرابعة'], correct: 0 },
-  { text: 'سؤال تجريبي رقم ٣: اختر الإجابة الثالثة.', choices: ['الإجابة الأولى', 'الإجابة الثانية', 'الإجابة الثالثة', 'الإجابة الرابعة'], correct: 2 },
-  { text: 'سؤال تجريبي رقم ٤: اختر الإجابة الرابعة.', choices: ['الإجابة الأولى', 'الإجابة الثانية', 'الإجابة الثالثة', 'الإجابة الرابعة'], correct: 3 },
-]
 const ANSWER_SECONDS = 30
+// النقاط: 100 للإجابة الصحيحة + لحد 50 على السرعة (كاملة لو جاوب في ثانيتين، وتقل لحد صفر عند 20 ثانية)
+const BASE_POINTS = 100
+const SPEED_POINTS = 50
+function pointsFor(seconds: number): number {
+  return BASE_POINTS + Math.round(SPEED_POINTS * Math.max(0, Math.min(1, (20 - seconds) / 18)))
+}
+// مدة ظهور صح/غلط على الزرار قبل ما الجري يكمل
+const FEEDBACK_MS = 750
 
-// صور المشاهد (بخلفية شفافة): لقطة البداية، ولقطات الإمساك القريبة بالتتابع حسب زمن لقطة الإمساك
+// صور المشاهد (بخلفية شفافة): لقطة البداية، ولقطة الإمساك القريبة
 const SCENE_FILES = ['teacher-intro', 'ali-intro', 'catch-close']
+const ROUND_FILES = ['win-teacher', 'win-ali', 'teaser-ali-eyes', 'magnet-pickup']
 // لقطة الإمساك: أفضل صورة فقط (الوجهان كبيران وواضحان واليد على الياقة)، تبدأ لما يصل محمد علي للمستر
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
 // حوار لقطة الإمساك (يُختار زوج عشوائي كل مرة): محمد علي يتشفى والمستر يعتذر بخفة دم
@@ -34,37 +42,101 @@ const CATCH_LINES: Array<{ ali: string; teacher: string }> = [
 // صيحات محمد علي لما يجري خلف المدرس بعد تعثره عند حافة الطريق
 const EDGE_LINES = ['استنى يا مهيب! مش هتفلت مني!', 'رايح فين يا مهيب؟! أنا وراك!', 'وقّف يا مهيب.. لسه الحساب!']
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
+const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/round/${name}.webp`
 
 const ar = (n: number): string => n.toLocaleString('ar-EG')
+/** "سؤال واحد / سؤالين / 3 أسئلة / 11 سؤال" */
+function questionsWord(n: number): string {
+  if (n === 1) return 'سؤال واحد'
+  if (n === 2) return 'سؤالين'
+  if (n >= 3 && n <= 10) return `${ar(n)} أسئلة`
+  return `${ar(n)} سؤال`
+}
+/** "ثانية واحدة / ثانيتين / 5 ثواني / 21 ثانية" */
+function secondsWord(n: number): string {
+  if (n <= 1) return 'ثانية واحدة'
+  if (n === 2) return 'ثانيتين'
+  if (n <= 10) return `${ar(n)} ثواني`
+  return `${ar(n)} ثانية`
+}
 
 const INITIAL_HUD: Hud = {
-  phase: 'ready', lives: MAX_LIVES, score: 0, coins: 0, worldTime: 0, countdown: 3, doubleLeft: 0, shieldLeft: 0,
-  loading: true, worldIndex: 0, worldCount: 3, worldName: '', final: false, finalLeft: 0, catchT: -1, bumpT: -1,
+  phase: 'ready', lives: MAX_LIVES, coins: 0, countdown: 3, magnetLeft: 0, shieldLeft: 0, loading: true,
+  stage: 0, answered: 0, catchT: -1, bumpT: -1, finishT: -1,
+}
+
+/** سؤال معروض: الاختيارات بترتيب ملخبط، و correct رقم الصح بعد اللخبطة */
+interface ShownQuestion {
+  q: Question
+  index: number
+  choices: string[]
+  correct: number
+  shownAt: number
+}
+/** نتيجة سؤال في الجولة. chosen = null لو الوقت خلص */
+interface Answer {
+  q: Question
+  chosen: string | null
+  ok: boolean
+  points: number
+  seconds: number
+}
+interface Summary {
+  won: boolean
+  score: number
+  correct: number
+  answered: number
+  marks: Array<'ok' | 'bad' | 'none'>
+  avgSeconds: number
+  coins: number
+  rank: number
+  rankBefore: number
+  newBest: boolean
+  mistakes: Answer[]
+}
+type Screen = 'none' | 'mistakes' | 'board' | 'teaser'
+
+function shuffledChoices(q: Question): { choices: string[]; correct: number } {
+  const idx = [0, 1, 2, 3]
+  for (let i = 3; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[idx[i], idx[j]] = [idx[j], idx[i]]
+  }
+  return { choices: idx.map((i) => q.choices[i]), correct: idx.indexOf(q.correct) }
+}
+
+/** النجوم والعنوان حسب الإجابات الصحيحة. لو اتمسك قبل القلعة: نجمتين بالكتير ومن غير "قفلت" */
+function verdict(won: boolean, correct: number): { stars: number; crown: boolean; title: string } {
+  if (!won) return correct >= 12 ? { stars: 2, crown: false, title: 'قربت يا بطل' } : { stars: 1, crown: false, title: 'اتمسكت.. ارجع ذاكر' }
+  if (correct >= QUESTION_COUNT) return { stars: 3, crown: true, title: 'أسطورة التاريخ' }
+  if (correct >= 17) return { stars: 3, crown: false, title: 'قفلت الوحدة الأولى' }
+  if (correct >= 12) return { stars: 2, crown: false, title: 'قربت يا بطل' }
+  return { stars: 1, crown: false, title: 'نجوت.. بس ارجع ذاكر' }
 }
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null)
   const gameRef = useRef<Game | null>(null)
   const [hud, setHud] = useState<Hud>(INITIAL_HUD)
-  const [question, setQuestion] = useState<Question | null>(null)
-  const [secondsLeft, setSecondsLeft] = useState(ANSWER_SECONDS)
+  const [shown, setShown] = useState<ShownQuestion | null>(null)
+  const [now, setNow] = useState(() => performance.now())
+  const [feedback, setFeedback] = useState<{ pick: number | null; ok: boolean; points: number } | null>(null)
   const [reward, setReward] = useState<RewardKind | null>(null)
   const rewardTimer = useRef<number>(0)
-  const [gateToast, setGateToast] = useState('')
+  const [stageToast, setStageToast] = useState('')
   const [scenesOk, setScenesOk] = useState(false)
   const [introShown, setIntroShown] = useState(true)
-  const stageKey = `${hud.worldIndex}-${hud.final}`
-  const prevStage = useRef(stageKey)
-
-  // رسالة قصيرة عند عبور البوابة
-  useEffect(() => {
-    if (prevStage.current === stageKey) return
-    prevStage.current = stageKey
-    if (hud.phase === 'ready' || hud.phase === 'countdown') return
-    setGateToast(hud.final ? 'التحدي الأخير!' : hud.worldName)
-    const id = window.setTimeout(() => setGateToast(''), 2200)
-    return () => window.clearTimeout(id)
-  }, [stageKey, hud.final, hud.phase, hud.worldName])
+  const [score, setScore] = useState(0)
+  const [scorePop, setScorePop] = useState<{ key: number; points: number } | null>(null)
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [screen, setScreen] = useState<Screen>('none')
+  const [best, setBest] = useState(() => progress.bestScore())
+  // بعد شاشة التشويق نكمل للزرار اللي داسه
+  const afterTeaser = useRef<(() => void) | null>(null)
+  // أسئلة الجولة الحالية وإجاباتها (ref عشان callbacks اللعبة تشوف آخر قيمة)
+  const roundRef = useRef<Question[]>([])
+  const answersRef = useRef<Answer[]>([])
+  const scoreRef = useRef(0)
 
   useEffect(() => {
     const mount = mountRef.current
@@ -76,9 +148,15 @@ export default function App() {
         window.clearTimeout(rewardTimer.current)
         rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
       },
-      onQuestion: (i) => {
-        setQuestion(SAMPLE_QUESTIONS[i % SAMPLE_QUESTIONS.length])
-        setSecondsLeft(ANSWER_SECONDS)
+      onQuestion: (index) => {
+        const q = roundRef.current[index]
+        if (!q) return
+        progress.markSeen(q)
+        const { choices, correct } = shuffledChoices(q)
+        const t = performance.now()
+        setNow(t)
+        setFeedback(null)
+        setShown({ q, index, choices, correct, shownAt: t })
       },
     })
     gameRef.current = game
@@ -98,6 +176,8 @@ export default function App() {
         console.warn('scene images failed, keeping the 3D intro', e)
         game.setSceneMode(false)
       })
+    // صور النهاية والتشويق: تحميل مسبق في الخلفية
+    for (const n of ROUND_FILES) new Image().src = roundUrl(n)
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
     return () => {
       cancelled = true
@@ -106,21 +186,120 @@ export default function App() {
     }
   }, [])
 
-  const answer = useCallback((correct: boolean) => {
-    setQuestion(null)
-    gameRef.current?.answerQuestion(correct)
+  const startRound = useCallback(() => {
+    roundRef.current = progress.pickRound()
+    answersRef.current = []
+    scoreRef.current = 0
+    setScore(0)
+    setSummary(null)
+    setScreen('none')
+    setShown(null)
+    setFeedback(null)
+    gameRef.current?.start()
+  }, [])
+
+  // ---------- السؤال ----------
+  const secondsUsed = shown ? (now - shown.shownAt) / 1000 : 0
+  const secondsLeft = Math.max(0, Math.ceil(ANSWER_SECONDS - secondsUsed))
+
+  const finishAnswer = useCallback((s: ShownQuestion, pick: number | null) => {
+    const seconds = Math.min(ANSWER_SECONDS, (performance.now() - s.shownAt) / 1000)
+    const ok = pick !== null && pick === s.correct
+    const points = ok ? pointsFor(seconds) : 0
+    answersRef.current[s.index] = { q: s.q, chosen: pick === null ? null : s.choices[pick], ok, points, seconds }
+    if (ok) {
+      scoreRef.current += points
+      setScore(scoreRef.current)
+      setScorePop({ key: performance.now(), points })
+    }
+    setFeedback({ pick, ok, points })
+    window.setTimeout(() => {
+      setShown(null)
+      setFeedback(null)
+      gameRef.current?.answerQuestion(ok)
+    }, FEEDBACK_MS)
   }, [])
 
   useEffect(() => {
-    if (!question) return
-    const id = window.setInterval(() => setSecondsLeft((s) => s - 1), 1000)
+    if (!shown || feedback) return
+    const id = window.setInterval(() => setNow(performance.now()), 200)
     return () => window.clearInterval(id)
-  }, [question])
+  }, [shown, feedback])
 
   useEffect(() => {
-    if (question && secondsLeft <= 0) answer(false)
-  }, [question, secondsLeft, answer])
+    if (shown && !feedback && secondsUsed >= ANSWER_SECONDS) finishAnswer(shown, null)
+  }, [shown, feedback, secondsUsed, finishAnswer])
 
+  useEffect(() => {
+    if (!scorePop) return
+    const id = window.setTimeout(() => setScorePop(null), 1400)
+    return () => window.clearTimeout(id)
+  }, [scorePop])
+
+  // ---------- مرحلة جديدة من اليوم ----------
+  const prevStage = useRef(0)
+  useEffect(() => {
+    if (prevStage.current === hud.stage) return
+    prevStage.current = hud.stage
+    if (hud.phase === 'ready' || hud.phase === 'countdown' || hud.stage === 0) return
+    const st = STAGES[hud.stage]
+    setStageToast(`${st.icon} ${st.name}`)
+    const id = window.setTimeout(() => setStageToast(''), 2200)
+    return () => window.clearTimeout(id)
+  }, [hud.stage, hud.phase])
+
+  // ---------- نهاية الجولة: نحسب الملخص ونسجل النقاط مرة واحدة ----------
+  const ended = hud.phase === 'over' || hud.phase === 'complete'
+  useEffect(() => {
+    if (!ended || summary) return
+    const answers = answersRef.current
+    const finalScore = scoreRef.current
+    const rankBefore = progress.myRank()
+    // "رقم جديد" بس لو كان له رقم قبل كده (مش في أول جولة خالص)
+    const hadBest = progress.bestScore() > 0
+    const newBest = progress.recordScore(finalScore) && hadBest
+    setBest(progress.bestScore())
+    const done = answers.filter(Boolean)
+    const marks: Summary['marks'] = Array.from({ length: QUESTION_COUNT }, (_, i) => {
+      const a = answers[i]
+      return a ? (a.ok ? 'ok' : 'bad') : 'none'
+    })
+    setSummary({
+      won: hud.phase === 'complete',
+      score: finalScore,
+      correct: done.filter((a) => a.ok).length,
+      answered: hud.answered,
+      marks,
+      avgSeconds: done.length ? done.reduce((s, a) => s + a.seconds, 0) / done.length : 0,
+      coins: hud.coins,
+      rank: progress.myRank(),
+      rankBefore,
+      newBest,
+      mistakes: done.filter((a) => !a.ok),
+    })
+  }, [ended, summary, hud.phase, hud.answered, hud.coins])
+
+  // أزرار الكارت: أول مرة بعد ما يوصل القلعة تظهر شاشة التشويق قبل ما يكمل
+  const fromCard = useCallback(
+    (action: () => void) => {
+      if (summary?.won && !progress.teaserSeen()) {
+        afterTeaser.current = action
+        setScreen('teaser')
+        return
+      }
+      action()
+    },
+    [summary],
+  )
+  const closeTeaser = useCallback(() => {
+    progress.markTeaserSeen()
+    const next = afterTeaser.current
+    afterTeaser.current = null
+    setScreen('none')
+    next?.()
+  }, [])
+
+  // ---------- لقطات البداية والإمساك والتعثر ----------
   const introOn = scenesOk && hud.phase === 'ready'
   useEffect(() => {
     if (introOn) {
@@ -147,7 +326,12 @@ export default function App() {
   }, [edgeOn])
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
-  const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete'
+  // لقطة الوصول للقلعة (والألعاب النارية تفضل ورا كارت الفوز)
+  const winScene = hud.phase === 'finish' && hud.finishT >= FINISH_CARDS_AT
+  const winBehindCard = hud.phase === 'complete'
+
+  const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete' && !winScene
+  const showCard = ended && summary !== null && screen === 'none'
 
   return (
     <div className="stage">
@@ -155,18 +339,13 @@ export default function App() {
 
       {playing && (
         <div className="hud">
-          <div className="hud-item">{'❤'.repeat(hud.lives)}{'♡'.repeat(MAX_LIVES - hud.lives)}</div>
-          <div className="hud-item">النقاط {ar(hud.score)}</div>
-          <div className="hud-item">🪙 {ar(hud.coins)}</div>
-          <div className="hud-time">
-            {hud.final ? `التحدي الأخير ${ar(hud.finalLeft)} ث` : `${ar(WORLD_SECONDS - hud.worldTime)} ث`}
+          <div className="hud-item">{'❤'.repeat(hud.lives)}{'♡'.repeat(Math.max(0, MAX_LIVES - hud.lives))}</div>
+          <div className="hud-item hud-score">
+            النقاط {ar(score)}
+            {scorePop && <span key={scorePop.key} className="score-pop">+{ar(scorePop.points)}</span>}
           </div>
-        </div>
-      )}
-
-      {playing && !hud.final && (
-        <div className="world-chip">
-          عالم {ar(hud.worldIndex + 1)} من {ar(hud.worldCount)}
+          <div className="hud-item">🪙 {ar(hud.coins)}</div>
+          <div className="hud-time">{STAGES[hud.stage].icon} {STAGES[hud.stage].name}</div>
         </div>
       )}
 
@@ -190,52 +369,283 @@ export default function App() {
         <div key={'t' + lineIdx} className="bubble bubble-teacher">{lines.teacher}</div>
       )}
 
-      {gateToast && <div className="reward-toast gate-toast">{gateToast}</div>}
+      {(winScene || (winBehindCard && summary?.won)) && (
+        <div className="win-scene">
+          <Fireworks />
+          {winScene && (
+            <>
+              <div className="win-title">🏰 وصلت القلعة!</div>
+              <img className="win-ali" src={roundUrl('win-ali')} alt="" />
+              <img className="win-teacher" src={roundUrl('win-teacher')} alt="" />
+              {hud.finishT >= 1.4 && hud.finishT < 3.6 && <div className="bubble bubble-win-ali">استنى.. نفسي اتقطع..</div>}
+              {hud.finishT >= 3.3 && <div className="bubble bubble-win-teacher">المرة الجاية ذاكر يا باشا</div>}
+            </>
+          )}
+        </div>
+      )}
 
-      {playing && (hud.doubleLeft > 0 || hud.shieldLeft > 0) && (
+      {stageToast && playing && <div className="reward-toast stage-toast">{stageToast}</div>}
+
+      {playing && (hud.magnetLeft > 0 || hud.shieldLeft > 0) && (
         <div className="effects">
-          {hud.doubleLeft > 0 && <span>×٢ {ar(hud.doubleLeft)}</span>}
+          {hud.magnetLeft > 0 && (
+            <span>
+              <img src={roundUrl('magnet-pickup')} alt="" /> {ar(hud.magnetLeft)}
+            </span>
+          )}
           {hud.shieldLeft > 0 && <span>🛡 {ar(hud.shieldLeft)}</span>}
         </div>
       )}
 
-      {reward && <div className="reward-toast">{REWARD_TEXT[reward]}</div>}
+      {reward && playing && (
+        <div className="reward-toast">
+          {reward === 'magnet' && <img src={roundUrl('magnet-pickup')} alt="" />}
+          {REWARD_TEXT[reward]}
+        </div>
+      )}
 
       {hud.phase === 'countdown' && <div className="countdown">{ar(hud.countdown)}</div>}
 
-      {hud.phase === 'ready' && (
+      {hud.phase === 'ready' && screen === 'none' && (
         <div className="overlay ready">
           <h1>لعبة التاريخ</h1>
-          <p>نموذج تجريبي لآلية الجري</p>
-          <button disabled={hud.loading} onClick={() => gameRef.current?.start()}>
-            {hud.loading ? 'جاري التحميل…' : 'ابدأ'}
-          </button>
-        </div>
-      )}
-
-      {(hud.phase === 'over' || hud.phase === 'complete') && (
-        <div className="overlay">
-          <h1>{hud.phase === 'over' ? 'انتهت المحاولات' : 'كسبت الجولة! 🎉'}</h1>
-          <p>النقاط: {ar(hud.score)}</p>
-          <button onClick={() => gameRef.current?.start()}>العب تاني</button>
-        </div>
-      )}
-
-      {question && (
-        <div className="quiz-backdrop">
-          <div className="quiz-card">
-            <div className="quiz-timer">{ar(Math.max(0, secondsLeft))} ثانية</div>
-            <h2>{question.text}</h2>
-            <div className="quiz-answers">
-              {question.choices.map((c, i) => (
-                <button key={c + i} onClick={() => answer(i === question.correct)}>
-                  {c}
-                </button>
-              ))}
-            </div>
+          <p className="unit-line">
+            {UNIT.grade} • {UNIT.name}: {UNIT.title}
+          </p>
+          {best > 0 && <p className="best-line">أحسن نقاط ليك: {ar(best)}</p>}
+          <div className="start-buttons">
+            <button disabled={hud.loading} onClick={startRound}>
+              {hud.loading ? 'جاري التحميل…' : 'ابدأ'}
+            </button>
+            <button className="secondary" onClick={() => setScreen('board')}>
+              🏆 الترتيب
+            </button>
           </div>
         </div>
       )}
+
+      {showCard && summary && (
+        <ResultCard
+          s={summary}
+          onAgain={() => fromCard(startRound)}
+          onMistakes={() => fromCard(() => setScreen('mistakes'))}
+          onBoard={() => fromCard(() => setScreen('board'))}
+        />
+      )}
+
+      {screen === 'mistakes' && summary && <Mistakes s={summary} onBack={() => setScreen('none')} />}
+      {screen === 'board' && <Board onBack={() => setScreen('none')} />}
+      {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
+
+      {shown && (
+        <div className="quiz-backdrop">
+          <div className="quiz-card">
+            <div className="quiz-timer">{feedback ? '⏱' : `${ar(secondsLeft)} ثانية`}</div>
+            <h2>{shown.q.text}</h2>
+            <div className="quiz-answers">
+              {shown.choices.map((c, i) => {
+                let cls = ''
+                if (feedback && feedback.pick === i) cls = feedback.ok ? 'right' : 'wrong'
+                return (
+                  <button key={c + i} className={cls} disabled={!!feedback} onClick={() => finishAnswer(shown, i)}>
+                    {c}
+                  </button>
+                )
+              })}
+            </div>
+            {feedback && (
+              <div className={'quiz-verdict ' + (feedback.ok ? 'right' : 'wrong')}>
+                {feedback.ok ? `صح! +${ar(feedback.points)}` : feedback.pick === null ? 'الوقت خلص' : 'غلط'}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------- كارت النتيجة ----------
+function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; onBoard(): void }) {
+  const { s } = props
+  const v = verdict(s.won, s.correct)
+  const remaining = QUESTION_COUNT - s.answered
+  const climbed = s.rankBefore > 0 && s.rank < s.rankBefore ? s.rankBefore - s.rank : 0
+  return (
+    <div className="card-backdrop">
+      <div className="result-card">
+        {s.newBest && <div className="new-best">🔥 رقم جديد!</div>}
+        {v.crown && <div className="crown">👑</div>}
+        <div className="stars">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className={i < v.stars ? 'on' : 'off'} style={{ animationDelay: `${0.15 + i * 0.18}s` }}>
+              ★
+            </span>
+          ))}
+        </div>
+        <h2>{v.title}</h2>
+        <div className="big-score">
+          <CountUp to={s.score} format={ar} />
+        </div>
+        <div className="score-label">نقطة</div>
+        <div className="correct-line">
+          جاوبت {ar(s.correct)} من {ar(QUESTION_COUNT)}
+        </div>
+        <div className="marks">
+          {s.marks.map((m, i) => (
+            <span key={i} className={'mark ' + m}>
+              {m === 'ok' ? '✓' : m === 'bad' ? '✕' : ''}
+            </span>
+          ))}
+        </div>
+        {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} للقلعة</div>}
+        <div className="stats">
+          {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
+          <div>🪙 {ar(s.coins)} عملة</div>
+          {s.rank > 0 && (
+            <div>
+              🏆 ترتيبك {ar(s.rank)}
+              {climbed > 0 && <span className="climb"> (طلعت {ar(climbed)})</span>}
+            </div>
+          )}
+        </div>
+        <button className="primary" onClick={props.onAgain}>
+          العب تاني
+        </button>
+        <div className="card-row">
+          <button onClick={props.onMistakes}>غلطاتك</button>
+          <button onClick={props.onBoard}>الترتيب</button>
+        </div>
+        <div className="coming-soon">🔒 الوحدة التانية.. قريبًا</div>
+      </div>
+    </div>
+  )
+}
+
+// ---------- غلطاتك ----------
+function Mistakes(props: { s: Summary; onBack(): void }) {
+  const { s } = props
+  return (
+    <div className="page">
+      <div className="page-head">
+        <button className="back" onClick={props.onBack}>
+          رجوع
+        </button>
+        <h2>غلطاتك</h2>
+      </div>
+      <div className="page-body">
+        {s.mistakes.length === 0 ? (
+          <div className="empty">{s.answered > 0 ? 'ولا غلطة! 👏' : 'ملحقتش توصل لأي سؤال المرة دي'}</div>
+        ) : (
+          s.mistakes.map((m) => {
+            const right = m.q.choices[m.q.correct]
+            return (
+              <div key={m.q.id} className="mistake">
+                <div className="mq">{m.q.text}</div>
+                <div className="mine">{m.chosen === null ? '⏱ الوقت خلص' : `✕ إجابتك: ${m.chosen}`}</div>
+                <div className="right">✓ الصح: {right}</div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ---------- الترتيب ----------
+const AVATAR_COLORS = ['#7a1f3d', '#1d4f57', '#b5651d', '#4a5d23', '#5b3a87', '#2f6690']
+function Avatar(props: { name: string; size?: number }) {
+  const c = AVATAR_COLORS[[...props.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AVATAR_COLORS.length]
+  const size = props.size ?? 34
+  return (
+    <span className="avatar" style={{ background: c, width: size, height: size, fontSize: size * 0.48 }}>
+      {[...props.name][0]}
+    </span>
+  )
+}
+
+function Board(props: { onBack(): void }) {
+  const list = progress.leaderboard()
+  const meIdx = list.findIndex((e) => e.me)
+  const podium = [list[1], list[0], list[2]]
+  const rest = list.slice(3, 13)
+  return (
+    <div className="page board">
+      <div className="page-head">
+        <button className="back" onClick={props.onBack}>
+          رجوع
+        </button>
+        <h2>ترتيب الأسبوع</h2>
+      </div>
+      <div className="board-sub">{UNIT.grade} • أعلى نقاط في جولة واحدة</div>
+      <div className="page-body">
+        <div className="honor-title">مرتبة الشرف</div>
+        <div className="podium">
+          {podium.map((e, i) =>
+            e ? (
+              <div key={e.name + i} className={'pod pod-' + (i === 1 ? 1 : i === 0 ? 2 : 3) + (e.me ? ' me' : '')}>
+                <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
+                <Avatar name={e.name} size={i === 1 ? 54 : 44} />
+                <div className="pname">{e.name}</div>
+                <div className="pscore">{ar(e.score)}</div>
+                <div className="block" />
+              </div>
+            ) : (
+              <div key={'empty' + i} className="pod" />
+            ),
+          )}
+        </div>
+        <div className="rows">
+          {rest.map((e, i) => (
+            <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
+              <span className="rk">{ar(i + 4)}</span>
+              <Avatar name={e.name} />
+              <span className="nm">{e.name}</span>
+              <span className="sc">{ar(e.score)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="my-rank">
+        {meIdx >= 0 ? (
+          <>
+            <span className="rk">{ar(meIdx + 1)}</span>
+            <Avatar name="أنت" />
+            <span className="nm">ترتيبك</span>
+            <span className="sc">{ar(list[meIdx].score)}</span>
+          </>
+        ) : (
+          <span className="nm">لسه ملعبتش الأسبوع ده.. العب وادخل الترتيب</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ---------- التشويق للوحدة التانية ----------
+function Teaser(props: { onDone(): void }) {
+  const [canClose, setCanClose] = useState(false)
+  // App بيتعاد رسمه كتير؛ نمسك آخر onDone في ref عشان المؤقتات ما تتعادش
+  const done = useRef(props.onDone)
+  done.current = props.onDone
+  useEffect(() => {
+    const a = window.setTimeout(() => setCanClose(true), 1800)
+    const b = window.setTimeout(() => done.current(), 7000)
+    return () => {
+      window.clearTimeout(a)
+      window.clearTimeout(b)
+    }
+  }, [])
+  return (
+    <div className="teaser" onClick={() => canClose && done.current()}>
+      <img src={roundUrl('teaser-ali-eyes')} alt="" />
+      <div className="teaser-text">
+        <p>فاكر إنك خلصت؟</p>
+        <p>استناني في الوحدة التانية..</p>
+      </div>
+      <div className="teaser-soon">🔒 قريبًا</div>
+      {canClose && <div className="teaser-tap">اضغط للمتابعة</div>}
     </div>
   )
 }

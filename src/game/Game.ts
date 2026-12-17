@@ -2,52 +2,91 @@ import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter } from './mixamoCharacter'
 
-export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'over' | 'complete'
+// finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
+export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'finish' | 'over' | 'complete'
 
-export type RewardKind = 'double' | 'life' | 'shield'
+export type RewardKind = 'magnet' | 'shield' | 'life'
 
 export interface Hud {
   phase: Phase
   lives: number
-  score: number
   coins: number
-  worldTime: number
   countdown: number
-  doubleLeft: number
+  magnetLeft: number
   shieldLeft: number
   loading: boolean
-  worldIndex: number
-  worldCount: number
-  worldName: string
-  final: boolean
-  finalLeft: number
+  /** مرحلة الجولة الحالية (0 صبح، 1 عصر، 2 مغرب، 3 ليل) = مرحلة السؤال التالي */
+  stage: number
+  /** عدد الأسئلة اللي اتحلّت (أو خلص وقتها) في الجولة */
+  answered: number
   /** ثواني لقطة الإمساك (مقرّبة لعُشر الثانية) أو -1 خارجها؛ تعرض الواجهة صور الإمساك حسبها */
   catchT: number
   /** ثواني ظهور محمد علي بعد تعثر الحافة (مقرّبة لعُشر الثانية) أو -1 خارجها */
   bumpT: number
+  /** ثواني لقطة الوصول للقلعة (مقرّبة لعُشر الثانية) أو -1 خارجها */
+  finishT: number
 }
 
-export interface WorldTheme {
+// ---------- الجولة: الوحدة الأولى ----------
+// 20 سؤالًا على 4 مراحل من اليوم في نفس شارع القاهرة. المرحلة تتحدد برقم السؤال التالي،
+// وكل مرحلة أسرع وعوائقها أكثف من اللي قبلها. ما بعد السؤال العشرين = الوصول للقلعة (الفوز).
+export const QUESTION_COUNT = 20
+export interface StageTheme {
   name: string
+  icon: string
+  /** أول سؤال في المرحلة (من صفر) */
+  from: number
+  /** مضاعف السرعة الأساسية */
+  speed: number
+  /** المسافة بين صفوف العوائق */
+  gap: number
+  /** احتمالات نوع الصف: عملات فقط، عائق واحد، عائقان (مسار واحد حر)، صف كامل (قفز أو انزلاق) */
+  mix: [number, number, number, number]
+  /** أقل عدد صفوف عادية بين صفّين كاملين */
+  fullGap: number
   sky: number
   fog: number
   ground: number
   sidewalk: number
+  /** لون الإضاءة على المباني والعناصر المرسومة */
+  tint: number
+  hemi: number
+  sun: number
+  /** وزن الليل: فوانيس ونجوم وقلعة ليلية */
+  night: number
 }
-
-// الأول هو عالم القاهرة (الحملة الفرنسية). الباقي مؤقت لاختبار الانتقال بين العوالم
-// وسيُستبدل بعوالم المنهج الحقيقية عند تصميمها.
-export const WORLD_THEMES: WorldTheme[] = [
-  { name: 'القاهرة — الحملة الفرنسية', sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80 },
-  { name: 'عالم تجريبي ٢', sky: 0xf3b27a, fog: 0xf0c49a, ground: 0xa07a62, sidewalk: 0xc9a07a },
-  { name: 'عالم تجريبي ٣', sky: 0x8a9fd0, fog: 0xb6bedc, ground: 0x8c7c78, sidewalk: 0xb0a0a0 },
-  { name: 'عالم تجريبي ٤', sky: 0x9ad6b4, fog: 0xcfe6c4, ground: 0x9a8a64, sidewalk: 0xc2b080 },
-  { name: 'عالم تجريبي ٥', sky: 0xd6a0c8, fog: 0xe6c4d8, ground: 0x9a7a88, sidewalk: 0xc4a0b0 },
-  { name: 'عالم تجريبي ٦', sky: 0x7ab6c8, fog: 0xa8d0d8, ground: 0x7e8a8c, sidewalk: 0xa8b4b4 },
+export const STAGES: StageTheme[] = [
+  {
+    name: 'الصبح', icon: '☀️', from: 0, speed: 1.0, gap: 15, mix: [0.35, 0.35, 0.18, 0.12], fullGap: 2,
+    sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
+  },
+  {
+    name: 'العصر', icon: '🌤️', from: 5, speed: 1.25, gap: 15, mix: [0.25, 0.3, 0.28, 0.17], fullGap: 1,
+    sky: 0x9cc6e6, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
+  },
+  {
+    name: 'المغرب', icon: '🌇', from: 11, speed: 1.5, gap: 16, mix: [0.15, 0.25, 0.35, 0.25], fullGap: 1,
+    sky: 0xf0a070, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
+  },
+  {
+    name: 'الليل', icon: '🌙', from: 16, speed: 1.75, gap: 17, mix: [0.1, 0.2, 0.4, 0.3], fullGap: 0,
+    sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
+  },
 ]
-
-export const FINAL_SECONDS = 25
-const ROW_GAP_FINAL = 9
+export function stageOf(question: number): number {
+  let s = 0
+  for (let i = 0; i < STAGES.length; i++) if (question >= STAGES[i].from) s = i
+  return s
+}
+// أول سؤال بعد هذه الثواني من الجري، وبعده سؤال كل QUESTION_GAP ثانية جري (وقت السؤال نفسه لا يُحسب).
+// لو فات اللاعب الأيقونة، يرجع له نفس السؤال بعد RETRY_GAP ثانية
+const FIRST_QUESTION_SECONDS = 8
+const QUESTION_GAP = 15
+const RETRY_GAP = 8
+// مدة لقطة الوصول للقلعة قبل كارت النتيجة
+export const WIN_SECONDS = 5.6
+// لحظة ظهور صور الاحتفال داخل لقطة الوصول (المجسمات تختفي خلفها)
+export const FINISH_CARDS_AT = 0.7
 
 export interface GameCallbacks {
   onHud(hud: Hud): void
@@ -55,15 +94,18 @@ export interface GameCallbacks {
   onReward(kind: RewardKind): void
 }
 
-export const DOUBLE_SECONDS = 10
+export const MAGNET_SECONDS = 10
 export const SHIELD_SECONDS = 10
+// المغناطيس يسحب العملات اللي قدام المدرس لحد المسافة دي في المسارات الثلاثة
+const MAGNET_RANGE = 34
 
-export const WORLD_SECONDS = 60
-export const QUESTION_TIMES = [7.5, 22.5, 37.5, 52.5]
 export const MAX_LIVES = 3
 
 const LANES = [-2, 0, 2]
 const WHITE = new THREE.Color(0xffffff)
+// لون الضباب اللي أسفل صورة القلعة النهارية بيتلاشى له
+const FOG_DAY = new THREE.Color(0xf3dcae)
+const MOON = new THREE.Color(0xdde6ff)
 // العوائق تظهر أبعد بنحو 3 ثوانٍ من السرعة الحالية (كانت 110): مسافة الظهور وكثافة الضباب وقبة السماء مرتبطة ببعضها
 const SPAWN_Z = -155
 const DESPAWN_Z = 14
@@ -71,12 +113,13 @@ const DESPAWN_Z = 14
 const BUMP_STAGGER = 0.8
 const BUMP_TOTAL = 2.9
 const BUMP_COOLDOWN = 4.5
-const ROW_GAP = 13
-// أول صف عوائق يصل للاعب بعد هذه الثواني من بدء الجري، أي قبل أول سؤال (7.5 ث)
+// أول صف عوائق يصل للاعب بعد هذه الثواني من بدء الجري، أي قبل أول سؤال
 const FIRST_ROW_SECONDS = 3.0
 const BASE_SPEED = 15
-// السرعة ترتفع تدريجيًا خلال الدقيقة: 15 في البداية إلى 15 × 1.45 ≈ 21.8 عند نهايتها
-const SPEED_RAMP = 0.45
+// سرعة الانتقال من مضاعف سرعة مرحلة للتالية (لكل ثانية)، فلا تقفز السرعة فجأة
+const SPEED_LERP = 0.5
+// سرعة تبدّل ألوان السماء والإضاءة بين مراحل اليوم (لكل ثانية؛ ~5 ثوانٍ للانتقال)
+const ENV_LERP = 0.7
 const INVULN_SECONDS = 2
 // كاميرا الجري: قريبة خلف المدرس ليبان كبيرًا وقريبًا من أسفل الشاشة مع بقاء المسارات الثلاثة ظاهرة.
 // CAM_HALF_WIDTH نصف العرض الظاهر عند مستوى اللاعب. ارفع CAM_LOOK_Y لينزل المدرس في الكادر.
@@ -98,61 +141,10 @@ const ease = (k: number): number => {
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 28
 const SLIDE_SECONDS = 0.7
+// سحبة القفز اللي تيجي وهو لسه في الهوا تتحفظ المدة دي
+const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
-
-// السرعة متصلة عبر الرحلة كلها: العالم الأول يرتفع من 1 إلى 1+SPEED_RAMP،
-// وكل عالم تالٍ يكمل من حيث انتهى السابق (بلا رجوع للسرعة الأولى) ويزيد WORLD_STEP تدريجيًا
-const WORLD_STEP = 0.08
-function worldSpeedFactor(worldIndex: number, worldTime: number): number {
-  const p = Math.min(1, worldTime / WORLD_SECONDS)
-  if (worldIndex === 0) return 1 + SPEED_RAMP * p
-  return 1 + SPEED_RAMP + WORLD_STEP * (worldIndex - 1) + WORLD_STEP * p
-}
-function worldSpeed(worldIndex: number, worldTime: number): number {
-  return BASE_SPEED * worldSpeedFactor(worldIndex, worldTime)
-}
-
-function signTexture(text: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas')
-  c.width = 1024
-  c.height = 256
-  const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#7a1f3d'
-  ctx.fillRect(0, 0, 1024, 256)
-  ctx.strokeStyle = '#f6e7bd'
-  ctx.lineWidth = 10
-  ctx.strokeRect(14, 14, 996, 228)
-  ctx.fillStyle = '#ffffff'
-  ctx.direction = 'rtl'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  let size = 100
-  ctx.font = `bold ${size}px 'Segoe UI', Tahoma, sans-serif`
-  while (ctx.measureText(text).width > 940 && size > 40) {
-    size -= 6
-    ctx.font = `bold ${size}px 'Segoe UI', Tahoma, sans-serif`
-  }
-  ctx.fillText(text, 512, 132)
-  const tex = new THREE.CanvasTexture(c)
-  tex.colorSpace = THREE.SRGBColorSpace
-  return tex
-}
-
-// بوابة تعبر المسارات الثلاثة، وعليها لافتة باسم العالم التالي
-function buildGate(label: string): THREE.Object3D {
-  const g = new THREE.Group()
-  g.add(part(box, 0x6b4a2b, 0.5, 4.6, 0.6, -3.3, 2.3, 0))
-  g.add(part(box, 0x6b4a2b, 0.5, 4.6, 0.6, 3.3, 2.3, 0))
-  g.add(part(box, 0x5c3b22, 7.4, 0.7, 0.8, 0, 4.6, 0))
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 1.4),
-    new THREE.MeshBasicMaterial({ map: signTexture(label) }),
-  )
-  sign.position.set(0, 3.7, 0.42)
-  g.add(sign)
-  return g
-}
 
 type ObstacleKind = 'crate' | 'barrier' | 'cart'
 
@@ -165,10 +157,15 @@ interface Coin {
   mesh: THREE.Object3D
   taken: boolean
   spin: number
+  /** اتسحبت بالمغناطيس: تطير ناحية المدرس بسرعة متزايدة بدل ما تتحرك مع الشارع */
+  pulled: boolean
+  pullT: number
 }
 interface QuestionIcon {
   mesh: THREE.Object3D
   index: number
+  /** عدّى من جنب المدرس من غير ما ياخده */
+  missed: boolean
 }
 
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
@@ -199,8 +196,13 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 const loader = new THREE.TextureLoader()
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
-// ملفات world/… في assets/world وغيرها في assets/cairo
-const assetUrl = (file: string): string => (file.startsWith('world/') ? `/assets/${file}` : `/assets/cairo/${file}`)
+// ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
+const assetUrl = (file: string): string =>
+  file.startsWith('world/') || file.startsWith('round/') ? `/assets/${file}` : `/assets/cairo/${file}`
+// العناصر اللي لازم تفضل واضحة بالليل (العملات والأسئلة والفانوس المضيء) لا تتلوّن بإضاءة المرحلة،
+// والعوائق تتلوّن نصف تلوين فقط حتى يشوفها اللاعب في الضلمة
+const UNTINTED = ['coin.webp', 'question-book.webp', 'round/lantern-glow.webp']
+const HALF_TINTED = ['cairo-crate.webp', 'world/cart-new.webp', 'world/awning-red.webp', 'world/awning-teal.webp']
 
 // soft: شفافية ناعمة تحفظ الظل الملامس للأرض المرسوم داخل الصورة (بدل قص ألفا الحافة)
 function spriteMaterial(file: string, soft = false): THREE.SpriteMaterial {
@@ -415,33 +417,58 @@ export class Game {
 
   private phase: Phase = 'ready'
   private lives = MAX_LIVES
-  private score = 0
   private coinCount = 0
-  private worldTime = 0
   private countdown = 3
   private countdownT = 0
-  private nextQuestion = 0
   private rowDistance = 0
   private quietRows = 0
 
-  private worldIndex = 0
-  private worldCount = 3
-  private stage: 'world' | 'final' = 'world'
-  private finalTime = 0
-  private gate: THREE.Object3D | null = null
-  private gateSpawned = false
-  private groundMat = new THREE.MeshLambertMaterial({ color: WORLD_THEMES[0].ground })
-  private sidewalkMat = new THREE.MeshLambertMaterial({ color: WORLD_THEMES[0].sidewalk })
-  private envCurrent = [0, 1, 2, 3].map(() => new THREE.Color())
-  private envTarget = [0, 1, 2, 3].map(() => new THREE.Color())
+  // الأسئلة: answered = عدد اللي اتحلّت، وهو كمان رقم السؤال التالي. أيقونة واحدة فقط في الشارع في أي وقت.
+  // qClock = ثواني الجري من آخر سؤال (أو من البداية)، والسؤال التالي يوصل للمدرس عند qDue
+  private answered = 0
+  private iconOut = false
+  private qClock = 0
+  private qDue = FIRST_QUESTION_SECONDS
+  private stageIndex = 0
+  // مضاعف السرعة الحالي (يقترب تدريجيًا من مضاعف المرحلة)
+  private speedMult = STAGES[0].speed
+  // صفوف عادية من آخر صف كامل، وعدد الصفوف الكاملة المتتالية
+  private rowsSinceFull = 99
+  private fullStreak = 0
+  // المحاولة الإضافية كمكافأة مرة واحدة فقط في الجولة
+  private lifeGiven = false
+  private finishT = 0
+
+  private groundMat = new THREE.MeshLambertMaterial({ color: STAGES[0].ground })
+  private sidewalkMat = new THREE.MeshLambertMaterial({ color: STAGES[0].sidewalk })
+  // ألوان البيئة الحالية والمستهدفة: سماء، ضباب، أرض، رصيف، إضاءة العناصر
+  private envCurrent = [0, 1, 2, 3, 4].map(() => new THREE.Color())
+  private envTarget = [0, 1, 2, 3, 4].map(() => new THREE.Color())
+  // قيم البيئة الرقمية الحالية والمستهدفة: شدة الإضاءة العامة، الشمس، وزن الليل
+  private envNum = { hemi: STAGES[0].hemi, sun: STAGES[0].sun, night: 0 }
+  private envNumTarget = { hemi: STAGES[0].hemi, sun: STAGES[0].sun, night: 0 }
+  private hemiLight = new THREE.HemisphereLight(0xfff4dc, 0x9a7c5a, 1.5)
+  private sunLight = new THREE.DirectionalLight(0xfff1cf, 1.6)
+  private sunSprite!: THREE.Sprite
+  private stars!: THREE.Points
+  private backdropNight: THREE.Mesh | null = null
+  private lanterns: THREE.Object3D[] = []
+  private lanternHaloMat = new THREE.SpriteMaterial({
+    map: glowTexture(),
+    color: 0xffa040,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+  })
 
   private lane = 1
   private x = 0
   private y = 0
   private vy = 0
   private slideT = 0
+  private jumpBuffer = 0
   private invuln = 0
-  private doubleT = 0
+  private magnetT = 0
   private shieldT = 0
   private shieldMesh: THREE.Mesh
   private stumbleT = 0
@@ -463,10 +490,9 @@ export class Game {
 
     this.scene.background = new THREE.Color(0x8fd0ff)
     this.scene.fog = new THREE.Fog(0xf3dcae, 60, 175)
-    this.scene.add(new THREE.HemisphereLight(0xfff4dc, 0x9a7c5a, 1.5))
-    const sun = new THREE.DirectionalLight(0xfff1cf, 1.6)
-    sun.position.set(-6, 14, 8)
-    this.scene.add(sun)
+    this.scene.add(this.hemiLight)
+    this.sunLight.position.set(-6, 14, 8)
+    this.scene.add(this.sunLight)
 
     this.buildWorld()
     this.buildSky()
@@ -573,8 +599,7 @@ export class Game {
     this.renderer.domElement.remove()
   }
 
-  start(worldCount = 3): void {
-    this.worldCount = Math.max(1, Math.min(worldCount, WORLD_THEMES.length))
+  start(): void {
     this.reset()
     this.phase = 'countdown'
     this.countdown = 3
@@ -582,15 +607,39 @@ export class Game {
     this.emit(true)
   }
 
+  /**
+   * نهاية السؤال المفتوح. النقاط تحسبها الواجهة (100 + لحد 50 على السرعة)؛ هنا المكافأة والمحاولات فقط.
+   * الإجابة الخاطئة أو انتهاء المهلة لا تخصم محاولة: لا نقاط ولا مكافأة ويكمل الجري.
+   * بعد السؤال الأخير: لقطة الوصول للقلعة بدل الجري.
+   */
   answerQuestion(correct: boolean): void {
     if (this.phase !== 'question') return
-    // الإجابة الصحيحة: 100 نقطة ومكافأة. الإجابة الخاطئة أو انتهاء المهلة لا تخصم محاولة
-    // (قرار المستخدم 13 ديسمبر)؛ فقط لا نقاط ولا مكافأة، ويكمل الجري.
-    if (correct) {
-      this.score += 100
-      this.giveReward()
+    this.answered += 1
+    this.qClock = 0
+    this.qDue = QUESTION_GAP
+    if (this.answered >= QUESTION_COUNT) {
+      this.startFinish()
+      return
     }
+    if (correct) this.giveReward()
+    const stage = stageOf(this.answered)
+    if (stage !== this.stageIndex) this.setStage(stage, false)
     this.phase = 'running'
+    this.speedFactor = 0.6
+    this.emit(true)
+  }
+
+  // الوصول للقلعة: الطريق يفضى من العوائق، المدرس يبطّئ ويقف، والواجهة تعرض لقطة الاحتفال
+  private startFinish(): void {
+    this.endBump()
+    for (const o of this.obstacles) this.scene.remove(o.mesh)
+    this.obstacles = []
+    for (const q of this.questionIcons) this.scene.remove(q.mesh)
+    this.questionIcons = []
+    this.iconOut = false
+    this.slideT = 0
+    this.phase = 'finish'
+    this.finishT = 0
     this.speedFactor = 0.6
     this.emit(true)
   }
@@ -611,45 +660,98 @@ export class Game {
     this.emit(true)
   }
 
-  // سحب عشوائي بالتساوي؛ تُستبعد المحاولة الإضافية إذا كان الرصيد كاملًا
+  // سحب عشوائي بالتساوي بين المغناطيس والدرع، ومعهما المحاولة الإضافية لو الرصيد ناقص ولم تُعطَ في الجولة
   private giveReward(): void {
-    const pool: RewardKind[] = this.lives < MAX_LIVES ? ['double', 'life', 'shield'] : ['double', 'shield']
+    const pool: RewardKind[] = ['magnet', 'shield']
+    if (this.lives < MAX_LIVES && !this.lifeGiven) pool.push('life')
     const kind = pool[Math.floor(Math.random() * pool.length)]
-    if (kind === 'double') this.doubleT = DOUBLE_SECONDS
-    else if (kind === 'life') this.lives = Math.min(MAX_LIVES, this.lives + 1)
-    else this.shieldT = SHIELD_SECONDS
+    if (kind === 'magnet') this.magnetT = MAGNET_SECONDS
+    else if (kind === 'life') {
+      this.lives = Math.min(MAX_LIVES, this.lives + 1)
+      this.lifeGiven = true
+    } else this.shieldT = SHIELD_SECONDS
     this.cb.onReward(kind)
   }
 
-  // النقاط المكتسبة تتضاعف أثناء مكافأة الدبل
-  private addScore(points: number): void {
-    this.score += this.doubleT > 0 ? points * 2 : points
-  }
-
-  // ---------- العوالم والبوابات ----------
-  private setTheme(index: number, instant: boolean): void {
-    const t = WORLD_THEMES[Math.min(index, WORLD_THEMES.length - 1)]
-    const colors = [t.sky, t.fog, t.ground, t.sidewalk]
-    colors.forEach((c, i) => {
+  // ---------- مراحل اليوم: سماء وضباب وإضاءة وليل ----------
+  private setStage(index: number, instant: boolean): void {
+    this.stageIndex = index
+    const t = STAGES[index]
+    ;[t.sky, t.fog, t.ground, t.sidewalk, t.tint].forEach((c, i) => {
       this.envTarget[i].set(c)
       if (instant) this.envCurrent[i].copy(this.envTarget[i])
     })
-    if (instant) this.applyEnv()
+    this.envNumTarget = { hemi: t.hemi, sun: t.sun, night: t.night }
+    if (instant) {
+      this.envNum = { ...this.envNumTarget }
+      this.speedMult = t.speed
+      this.applyEnv()
+    }
   }
 
   private updateEnv(dt: number): void {
-    const k = Math.min(1, dt * 2.5)
-    for (let i = 0; i < 4; i++) this.envCurrent[i].lerp(this.envTarget[i], k)
+    const k = Math.min(1, dt * ENV_LERP)
+    for (let i = 0; i < this.envCurrent.length; i++) this.envCurrent[i].lerp(this.envTarget[i], k)
+    const n = this.envNum
+    const nt = this.envNumTarget
+    n.hemi += (nt.hemi - n.hemi) * k
+    n.sun += (nt.sun - n.sun) * k
+    n.night += (nt.night - n.night) * k
+    if (Math.abs(nt.night - n.night) < 0.002) n.night = nt.night
     this.applyEnv()
     this.driftClouds(dt)
   }
 
   private applyEnv(): void {
-    const [sky, fog, ground, sidewalk] = this.envCurrent
+    const [sky, fog, ground, sidewalk, tint] = this.envCurrent
+    const night = this.envNum.night
     ;(this.scene.background as THREE.Color).copy(sky)
     ;(this.scene.fog as THREE.Fog).color.copy(fog)
-    this.groundMat.color.copy(ground).lerp(WHITE, 0.78)
-    this.sidewalkMat.color.copy(sidewalk).lerp(WHITE, 0.78)
+    // الأرض تاخد لونها من المرحلة بخفة نهارًا، وبوضوح أكتر بالليل حتى تغمق
+    const keep = 0.78 - 0.3 * night
+    this.groundMat.color.copy(ground).lerp(WHITE, keep)
+    this.sidewalkMat.color.copy(sidewalk).lerp(WHITE, keep)
+    this.hemiLight.intensity = this.envNum.hemi
+    this.hemiLight.color.setRGB(1, 0.96, 0.86).multiply(tint)
+    this.sunLight.intensity = this.envNum.sun
+    this.sunLight.color.setRGB(1, 0.95, 0.81).multiply(tint)
+    // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
+    for (const m of facadeMaterials.values()) m.color.copy(tint)
+    for (const [key, m] of spriteMaterials) {
+      const file = key.replace('#soft', '')
+      if (UNTINTED.includes(file)) continue
+      m.color.copy(tint)
+      if (HALF_TINTED.includes(file)) m.color.lerp(WHITE, 0.45)
+    }
+    // القلعة: نسخة النهار تاخد لون الضباب عند أسفلها (أسفل الصورة بلون ضباب الصبح #F3DCAE)،
+    // ونسخة الليل تظهر فوقها تدريجيًا
+    if (this.backdrop) {
+      const m = this.backdrop.material as THREE.MeshBasicMaterial
+      m.color.setRGB(Math.min(1, fog.r / FOG_DAY.r), Math.min(1, fog.g / FOG_DAY.g), Math.min(1, fog.b / FOG_DAY.b))
+      this.backdrop.visible = night < 0.999
+    }
+    if (this.backdropNight) {
+      const m = this.backdropNight.material as THREE.MeshBasicMaterial
+      m.opacity = night
+      this.backdropNight.visible = night > 0.001
+    }
+    const lanternOn = clamp01((night - 0.15) / 0.5)
+    this.lanternHaloMat.opacity = 0.75 * lanternOn
+    for (const l of this.lanterns) l.visible = lanternOn > 0.01
+    if (this.stars) {
+      ;(this.stars.material as THREE.PointsMaterial).opacity = clamp01((night - 0.5) / 0.5)
+      this.stars.visible = night > 0.5
+    }
+    if (this.sunSprite) {
+      // الشمس تنزل وتحمرّ مع المغرب، وبالليل تبقى قمرًا صغيرًا فاتحًا
+      const sm = this.sunSprite.material as THREE.SpriteMaterial
+      const set = clamp01(night / 0.4)
+      const moon = clamp01((night - 0.4) / 0.6)
+      sm.color.setRGB(1, 1 - 0.35 * set, 1 - 0.6 * set).lerp(MOON, moon)
+      this.sunSprite.position.set(-45 + 15 * moon, 52 - 30 * set + 40 * moon, -128)
+      const s = 95 - 25 * set - 40 * moon
+      this.sunSprite.scale.set(s, s, 1)
+    }
     this.applySkyColors()
   }
 
@@ -693,6 +795,26 @@ export class Game {
     sun.position.set(-45, 52, -128)
     sun.scale.set(95, 95, 1)
     this.skyGroup.add(sun)
+    this.sunSprite = sun
+
+    // نجوم الليل: نقاط ثابتة على نصف القبة العلوي، تظهر تدريجيًا مع الليل
+    const starPos: number[] = []
+    for (let i = 0; i < 260; i++) {
+      const a = Math.sin(i * 12.9898) * 43758.5453
+      const b = Math.sin(i * 78.233) * 12345.678
+      const az = (a - Math.floor(a)) * Math.PI * 2
+      const el = 0.12 + (b - Math.floor(b)) * 1.3
+      starPos.push(200 * Math.cos(el) * Math.sin(az), 200 * Math.sin(el), -200 * Math.cos(el) * Math.cos(az))
+    }
+    const starGeo = new THREE.BufferGeometry()
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3))
+    this.stars = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({ color: 0xfff6dc, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }),
+    )
+    this.stars.renderOrder = -9
+    this.stars.visible = false
+    this.skyGroup.add(this.stars)
 
     for (let v = 0; v < 3; v++) {
       const mat = new THREE.SpriteMaterial({ map: cloudTexture(v + 1), depthWrite: false, fog: false, transparent: true, opacity: 0.92 })
@@ -722,8 +844,13 @@ export class Game {
     ;(u.horizon.value as THREE.Color).copy(fog)
     const hsl = { h: 0, s: 0, l: 0 }
     sky.getHSL(hsl)
-    ;(u.top.value as THREE.Color).setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(0.2, hsl.l - 0.22))
-    for (const m of this.cloudMats) m.color.setRGB(1, 1, 1).lerp(fog, 0.3)
+    const night = this.envNum.night
+    ;(u.top.value as THREE.Color).setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(0.2 - 0.17 * night, hsl.l - 0.22))
+    // السحب تغمق مع الليل وتخف فلا تبان بيضا على سما ضلمة
+    for (const m of this.cloudMats) {
+      m.color.setRGB(1, 1, 1).lerp(fog, 0.3 + 0.5 * night)
+      m.opacity = 0.92 - 0.55 * night
+    }
   }
 
   private driftClouds(dt: number): void {
@@ -736,59 +863,23 @@ export class Game {
     }
   }
 
-  private speedAt(worldTime: number): number {
-    if (this.stage === 'final') return worldSpeed(this.worldCount - 1, WORLD_SECONDS) * 1.05
-    return worldSpeed(this.worldIndex, worldTime)
+  // سرعة الجري الكاملة الحالية (بدون أثر البداية البطيئة بعد سؤال أو وقوع)
+  private runSpeed(): number {
+    return BASE_SPEED * this.speedMult
   }
 
-  // المسافة التي سيقطعها العالم حتى الوصول للحظة target، بحسب منحنى تسارع السرعة المتوقع
-  private predictDistance(target: number): number {
+  // المسافة اللي هيقطعها الشارع خلال seconds ثانية جري، بحسب تسارع البداية واقتراب السرعة من سرعة المرحلة
+  private predictDistance(seconds: number): number {
     let dist = 0
     let factor = this.speedFactor
-    for (let t = this.worldTime; t < target; t += 0.1) {
+    let mult = this.speedMult
+    const target = STAGES[this.stageIndex].speed
+    for (let t = 0; t < seconds; t += 0.1) {
       factor = Math.min(1, factor + 0.1 / 3.5)
-      dist += this.speedAt(t) * factor * 0.1
+      mult += (target - mult) * Math.min(1, 0.1 * SPEED_LERP)
+      dist += BASE_SPEED * mult * factor * 0.1
     }
     return dist
-  }
-
-  private spawnGate(z: number): void {
-    const isLast = this.worldIndex + 1 >= this.worldCount
-    const label = isLast ? 'التحدي الأخير' : WORLD_THEMES[this.worldIndex + 1].name
-    // نخلي محيط البوابة خاليًا من العوائق والعملات والأسئلة
-    const clear = (m: THREE.Object3D): boolean => {
-      const near = Math.abs(m.position.z - z) < 12
-      if (near) this.scene.remove(m)
-      return !near
-    }
-    this.obstacles = this.obstacles.filter((o) => clear(o.mesh))
-    this.coinsList = this.coinsList.filter((c) => clear(c.mesh))
-    this.questionIcons = this.questionIcons.filter((q) => clear(q.mesh))
-    const mesh = buildGate(label)
-    mesh.position.set(0, 0, z)
-    this.scene.add(mesh)
-    this.gate = mesh
-    this.gateSpawned = true
-  }
-
-  // اللاعب عبر البوابة: ننتقل للعالم التالي (أو للتحدي الأخير) بلا توقف
-  private passGate(): void {
-    if (this.gate) this.scene.remove(this.gate)
-    this.gate = null
-    this.gateSpawned = false
-    this.quietRows = 2
-    if (this.worldIndex + 1 < this.worldCount) {
-      this.worldIndex += 1
-      this.worldTime = 0
-      this.nextQuestion = 0
-      this.setTheme(this.worldIndex, false)
-    } else {
-      this.stage = 'final'
-      this.finalTime = 0
-      this.nextQuestion = 99
-      this.rowDistance = 0
-    }
-    this.emit(true)
   }
 
   // ---------- العالم ----------
@@ -824,9 +915,21 @@ export class Game {
       new THREE.MeshBasicMaterial({ map: bdTex, transparent: true, fog: false, depthWrite: false }),
     )
     bd.position.set(0, 47, -198)
-    bd.renderOrder = -1
+    bd.renderOrder = -2
     this.scene.add(bd)
     this.backdrop = bd
+    // نسخة الليل من نفس القلعة بنفس المقاس والمكان، تظهر فوق نسخة النهار تدريجيًا مع الليل
+    const nightTex = loader.load('/assets/round/backdrop-citadel-night.webp')
+    nightTex.colorSpace = THREE.SRGBColorSpace
+    const bdn = new THREE.Mesh(
+      bd.geometry,
+      new THREE.MeshBasicMaterial({ map: nightTex, transparent: true, fog: false, depthWrite: false, opacity: 0 }),
+    )
+    bdn.position.copy(bd.position)
+    bdn.renderOrder = -1
+    bdn.visible = false
+    this.scene.add(bdn)
+    this.backdropNight = bdn
     this.scene.add(this.playerShadow)
 
     const ground = new THREE.Mesh(box, this.groundMat)
@@ -871,6 +974,18 @@ export class Game {
           balcony.position.set(-1.4, -0.6, 0.5)
           plane.add(balcony)
         }
+        // فانوس معلّق قدام كل واجهة بهالة دافية، يولع مع المغرب والليل (مخفي بالنهار فلا يكلّف شيئًا)
+        const lantern = new THREE.Group()
+        const glass = sprite('round/lantern-glow.webp', 0.62, 0.5, 1.24)
+        lantern.add(glass)
+        const halo = new THREE.Sprite(this.lanternHaloMat)
+        halo.scale.set(3.4, 3.4, 1)
+        halo.position.y = -0.25
+        lantern.add(halo)
+        lantern.position.set(i % 2 === 0 ? 2.6 : -2.9, -1.4, 0.7)
+        lantern.visible = false
+        plane.add(lantern)
+        this.lanterns.push(lantern)
         this.scene.add(plane)
         this.scenery.push(plane)
       }
@@ -881,33 +996,34 @@ export class Game {
     for (const o of this.obstacles) this.scene.remove(o.mesh)
     for (const c of this.coinsList) this.scene.remove(c.mesh)
     for (const q of this.questionIcons) this.scene.remove(q.mesh)
-    if (this.gate) this.scene.remove(this.gate)
-    this.gate = null
-    this.gateSpawned = false
-    this.worldIndex = 0
-    this.stage = 'world'
-    this.finalTime = 0
-    this.setTheme(0, true)
+    this.setStage(0, true)
     this.obstacles = []
     this.coinsList = []
     this.questionIcons = []
     this.phase = 'ready'
     this.lives = MAX_LIVES
-    this.score = 0
+    this.lifeGiven = false
     this.coinCount = 0
-    this.worldTime = 0
-    this.nextQuestion = 0
+    this.answered = 0
+    this.iconOut = false
+    this.qClock = 0
+    this.qDue = FIRST_QUESTION_SECONDS
+    this.finishT = 0
+    this.rowsSinceFull = 99
+    this.fullStreak = 0
     this.bumpT = -1
     this.bumpCool = 0
     this.bumpDir = 0
+    this.speedFactor = 0.5
     // صفوف عوائق أولية: أول صف يصل بعد FIRST_ROW_SECONDS من بدء الجري (قبل أول سؤال)، وتتوالى بنفس الفاصل
     // حتى مسافة الظهور؛ ثم يكمل التوليد المعتاد بفاصل متصل (rowDistance يحفظ الفرق عن SPAWN_Z)
     this.quietRows = 0
     this.rowDistance = 0
     {
+      const gap = STAGES[0].gap
       let z = -this.predictDistance(FIRST_ROW_SECONDS)
       let last = z
-      for (; z > SPAWN_Z; z -= ROW_GAP) {
+      for (; z > SPAWN_Z; z -= gap) {
         this.spawnRow(z)
         last = z
       }
@@ -918,11 +1034,13 @@ export class Game {
     this.y = 0
     this.vy = 0
     this.slideT = 0
+    this.jumpBuffer = 0
     this.invuln = 0
-    this.doubleT = 0
+    this.magnetT = 0
     this.shieldT = 0
     this.stumbleT = 0
-    this.speedFactor = 0.5
+    this.catching = false
+    this.hang = 0
     this.player.root.visible = true
     this.player.root.position.set(0, 0, 0)
     this.player.body.rotation.set(0, 0, 0)
@@ -1015,12 +1133,18 @@ export class Game {
     return this.bumpT >= 0 && this.bumpT < BUMP_STAGGER ? Math.sin((Math.PI * this.bumpT) / BUMP_STAGGER) : 0
   }
   private jump(): void {
-    if (!this.canControl() || this.y > 0.01) return
+    if (!this.canControl()) return
+    if (this.y > 0.01) {
+      this.jumpBuffer = JUMP_BUFFER
+      return
+    }
+    this.jumpBuffer = 0
     this.vy = JUMP_VELOCITY
     this.slideT = 0
   }
   private slide(): void {
     if (!this.canControl()) return
+    this.jumpBuffer = 0
     if (this.y > 0.01) this.vy = -16
     this.slideT = SLIDE_SECONDS
   }
@@ -1042,7 +1166,9 @@ export class Game {
   }
   private hideIntroModels(): void {
     const catchCards = this.phase === 'stumble' && this.catching && this.stumbleT >= 0.9
-    if (!this.sceneMode || (this.phase !== 'ready' && !catchCards)) return
+    // لقطة الوصول للقلعة: صور الاحتفال تظهر بعد FINISH_CARDS_AT فيختفي المجسمان خلفها
+    const winCards = (this.phase === 'finish' && this.finishT >= FINISH_CARDS_AT) || this.phase === 'complete'
+    if (!this.sceneMode || (this.phase !== 'ready' && !catchCards && !winCards)) return
     this.player.root.visible = false
     this.ali.root.visible = false
     if (this.playerModel) this.playerModel.root.visible = false
@@ -1071,8 +1197,17 @@ export class Game {
       this.bumpT += dt
       if (this.bumpT >= BUMP_TOTAL) this.endBump()
     }
+    if (moving) this.speedMult += (STAGES[this.stageIndex].speed - this.speedMult) * Math.min(1, dt * SPEED_LERP)
     // التعثر يبطّئ الجري لحظة فيقترب محمد علي
-    const speed = moving ? this.speedAt(this.worldTime) * this.speedFactor * (1 - 0.35 * this.bumpPulse()) : 0
+    let speed = moving ? this.runSpeed() * this.speedFactor * (1 - 0.35 * this.bumpPulse()) : 0
+
+    if (this.phase === 'finish') {
+      // يبطّئ لحد ما يقف قدام القلعة، ثم كارت النتيجة
+      this.finishT += dt
+      speed = this.runSpeed() * this.speedFactor * (1 - ease(this.finishT / 1.4))
+      this.runPhase += dt * (6 + speed * 0.45)
+      if (this.finishT >= WIN_SECONDS) this.phase = 'complete'
+    }
 
     if (this.phase === 'stumble') {
       this.stumbleT += dt
@@ -1097,17 +1232,12 @@ export class Game {
     }
 
     if (moving) {
-      if (this.stage === 'world') this.worldTime += dt
-      else this.finalTime += dt
-      // معدل السكور: 10 نقاط/ثانية في العالم الأول ويزيد نقطتين مع كل عالم تالٍ
-      this.addScore((10 + 2 * Math.min(this.worldIndex, this.worldCount - 1)) * dt)
-      if (this.doubleT > 0) this.doubleT = Math.max(0, this.doubleT - dt)
+      this.qClock += dt
+      if (this.magnetT > 0) this.magnetT = Math.max(0, this.magnetT - dt)
       if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt)
       this.runPhase += dt * (6 + speed * 0.45)
       this.spawn(speed, dt)
       this.collide()
-      if (this.gate && this.gate.position.z >= 0) this.passGate()
-      if (this.stage === 'final' && this.finalTime >= FINAL_SECONDS) this.phase = 'complete'
     }
 
     this.updateEnv(dt)
@@ -1123,15 +1253,21 @@ export class Game {
   private movePlayer(dt: number): void {
     const targetX = LANES[this.lane]
     this.x += (targetX - this.x) * Math.min(1, dt * 14)
-    if (this.phase === 'running' || this.phase === 'countdown') {
+    if (this.phase === 'running' || this.phase === 'countdown' || this.phase === 'finish') {
       if (this.y > 0 || this.vy > 0) {
         this.vy -= GRAVITY * dt
         this.y += this.vy * dt
         if (this.y <= 0) {
           this.y = 0
           this.vy = 0
+          // سحبة لفوق قبل الهبوط بلحظة: ينط تاني أول ما يلمس الأرض (مهمة في الليل لما صفين يجوا ورا بعض)
+          if (this.jumpBuffer > 0 && this.phase === 'running') {
+            this.vy = JUMP_VELOCITY
+            this.jumpBuffer = 0
+          }
         }
       }
+      if (this.jumpBuffer > 0) this.jumpBuffer -= dt
       if (this.slideT > 0) this.slideT -= dt
     }
     if (this.invuln > 0) this.invuln -= dt
@@ -1140,7 +1276,9 @@ export class Game {
     const lift = 1 / (1 + this.y * 0.6)
     this.playerShadow.position.set(this.x, 0.05, 0.1)
     this.playerShadow.scale.set(1.4 * lift, 1.0 * lift, 1)
-    this.playerShadow.visible = this.phase === 'running' || this.phase === 'countdown' || this.phase === 'question'
+    this.playerShadow.visible =
+      this.phase === 'running' || this.phase === 'countdown' || this.phase === 'question' ||
+      (this.phase === 'finish' && this.finishT < FINISH_CARDS_AT)
     this.player.root.position.y = this.y + this.hang + 0.1 * Math.abs(Math.sin(this.bumpPulse() * Math.PI * 2))
     this.player.root.visible = this.invuln <= 0 || Math.floor(this.invuln * 12) % 2 === 0
     // الدرع يومض في آخر ثانيتين
@@ -1228,7 +1366,7 @@ export class Game {
       else key = t < CATCH_RELEASE_AT ? 'dejected' : 'idle'
     } else if (airborne) key = 'jump'
     else if (this.slideT > 0) key = 'slide'
-    else if (this.phase === 'running') key = 'run'
+    else if (this.phase === 'running' || this.phase === 'finish') key = 'run'
     else key = 'idle'
 
     if (key !== this.playerAnim) {
@@ -1449,20 +1587,53 @@ export class Game {
   private moveWorld(speed: number, dt: number): void {
     const dz = speed * dt
     for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
-    if (this.backdrop) this.backdrop.visible = this.worldIndex === 0
     for (const o of this.obstacles) o.mesh.position.z += dz
+    // المغناطيس: أي عملة قدام المدرس لحد MAGNET_RANGE في المسارات الثلاثة تتسحب وتطير ناحيته
+    const pulling = this.magnetT > 0 && (this.phase === 'running' || this.phase === 'finish')
     for (const c of this.coinsList) {
-      c.mesh.position.z += dz
+      if (!c.pulled && pulling && c.mesh.position.z > -MAGNET_RANGE && c.mesh.position.z < 1.5) {
+        c.pulled = true
+        c.pullT = 0
+        // نخفي ظل العملة الأرضي وهي طايرة
+        if (c.mesh.children[1]) c.mesh.children[1].visible = false
+      }
+      if (c.pulled) {
+        if (this.phase === 'question' || this.phase === 'stumble') continue
+        c.pullT += dt
+        const target = new THREE.Vector3(this.x, this.y + 1.2, 0.2)
+        const to = target.sub(c.mesh.position)
+        const dist = to.length()
+        const step = (14 + 70 * c.pullT) * dt
+        if (dist <= Math.max(0.45, step)) {
+          c.taken = true
+          this.coinCount += 1
+          this.scene.remove(c.mesh)
+          continue
+        }
+        c.mesh.position.addScaledVector(to, step / dist)
+      } else c.mesh.position.z += dz
       // السبرايت لا يدور، فنحاكي دوران العملة بتضييق عرضها
       c.spin += dt * 4
       c.mesh.scale.x = 0.3 + 0.7 * Math.abs(Math.cos(c.spin))
     }
+    // العملة اللي عدّت المدرس تختفي (لو فضلت لحد الكاميرا تبان ضخمة في أسفل الشاشة)
+    this.coinsList = this.coinsList.filter((c) => {
+      if (!c.taken && !c.pulled && c.mesh.position.z > 2.5) this.scene.remove(c.mesh)
+      else if (!c.taken) return true
+      return false
+    })
     for (const q of this.questionIcons) {
       q.mesh.position.z += dz
       q.mesh.rotation.y += dt * 2
       q.mesh.position.y = 1.6 + Math.sin(performance.now() / 300) * 0.15
+      // الأيقونة عدّت من جنب المدرس من غير ما ياخدها: نفس السؤال يرجع له بعد RETRY_GAP ثانية
+      if (!q.missed && q.mesh.position.z > 1.5) {
+        q.missed = true
+        this.iconOut = false
+        this.qClock = 0
+        this.qDue = RETRY_GAP
+      }
     }
-    if (this.gate) this.gate.position.z += dz
     for (const s of this.scenery) {
       s.position.z += dz
       if (s.position.z > FACADE_START_Z + FACADE_SIZE) s.position.z -= FACADE_COUNT * FACADE_SIZE
@@ -1490,21 +1661,17 @@ export class Game {
 
   // ---------- التوليد ----------
   private spawn(speed: number, dt: number): void {
-    const target = QUESTION_TIMES[this.nextQuestion]
-    if (this.stage === 'world' && target !== undefined) {
-      const dist = this.predictDistance(target)
+    // أيقونة السؤال التالي: تظهر في الشارع بحيث توصل للمدرس عند qDue ثانية جري من آخر سؤال
+    if (this.answered < QUESTION_COUNT && !this.iconOut) {
+      const dist = this.predictDistance(Math.max(0, this.qDue - this.qClock))
       if (dist <= Math.abs(SPAWN_Z)) {
-        this.spawnQuestion(this.nextQuestion, -dist)
-        this.nextQuestion += 1
+        this.spawnQuestion(this.answered, -Math.max(dist, 12))
+        this.iconOut = true
         this.quietRows = 2
       }
     }
-    if (this.stage === 'world' && !this.gateSpawned) {
-      const dist = this.predictDistance(WORLD_SECONDS)
-      if (dist <= Math.abs(SPAWN_Z)) this.spawnGate(-dist)
-    }
 
-    const gap = this.stage === 'final' ? ROW_GAP_FINAL : ROW_GAP
+    const gap = STAGES[this.stageIndex].gap
     this.rowDistance += speed * dt
     while (this.rowDistance >= gap) {
       this.rowDistance -= gap
@@ -1531,7 +1698,7 @@ export class Game {
     const mesh = buildQuestionIcon()
     mesh.position.set(LANES[lane], 1.6, z)
     this.scene.add(mesh)
-    this.questionIcons.push({ mesh, index })
+    this.questionIcons.push({ mesh, index, missed: false })
   }
 
   private addObstacle(kind: ObstacleKind, lane: number, z: number): void {
@@ -1546,58 +1713,49 @@ export class Game {
       const mesh = buildCoin()
       mesh.position.set(LANES[lane], 1.1, z - i * 2)
       this.scene.add(mesh)
-      this.coinsList.push({ mesh, taken: false, spin: Math.random() * Math.PI })
+      this.coinsList.push({ mesh, taken: false, spin: Math.random() * Math.PI, pulled: false, pullT: 0 })
     }
   }
 
-  // تحدي عوائق نهائي: عوائق فقط، صفوف أكثف، ومسار واحد حر في أغلب الصفوف
-  private spawnFinalRow(z: number): void {
+  /**
+   * صف واحد حسب صعوبة المرحلة: عملات فقط، عائق واحد، عائقان (ومسار حر فيه عملات)، أو صف كامل
+   * (صناديق تتنط أو مظلات تتنط أو تتزحلق تحتها؛ العربية عالية ما تتنطش فلا تدخل في صف كامل أبدًا).
+   * عشان تفضل صعبة بس مش ظالمة: الصف الكامل لازم قبله fullGap صفوف عادية، ومفيش أكتر من صفين كاملين ورا بعض.
+   */
+  private spawnRow(z: number): void {
+    const lane = Math.floor(Math.random() * 3)
     if (this.quietRows > 0) {
       this.quietRows -= 1
+      this.addCoins(lane, z, 3)
+      this.rowsSinceFull += 1
+      this.fullStreak = 0
       return
     }
+    const st = STAGES[this.stageIndex]
+    const [pCoins, pSingle, pPair] = st.mix
+    let roll = Math.random()
+    const fullAllowed = this.rowsSinceFull >= st.fullGap && this.fullStreak < 2
+    // صف كامل غير مسموح هنا: يتحول لصف عائقين
+    if (roll >= pCoins + pSingle + pPair && !fullAllowed) roll = pCoins + pSingle + Math.random() * pPair
     const kinds: ObstacleKind[] = ['crate', 'barrier', 'cart']
     const pick = (): ObstacleKind => kinds[Math.floor(Math.random() * kinds.length)]
-    if (Math.random() < 0.2) {
+    if (roll < pCoins) {
+      this.addCoins(lane, z, 5)
+    } else if (roll < pCoins + pSingle) {
+      this.addObstacle(pick(), lane, z)
+      this.addCoins((lane + 1 + Math.floor(Math.random() * 2)) % 3, z, 4)
+    } else if (roll < pCoins + pSingle + pPair) {
+      for (let l = 0; l < 3; l++) if (l !== lane) this.addObstacle(pick(), l, z)
+      this.addCoins(lane, z, 3)
+    } else {
       const kind: ObstacleKind = Math.random() < 0.5 ? 'crate' : 'barrier'
       for (let l = 0; l < 3; l++) this.addObstacle(kind, l, z)
+      this.rowsSinceFull = 0
+      this.fullStreak += 1
       return
     }
-    const free = Math.floor(Math.random() * 3)
-    for (let l = 0; l < 3; l++) if (l !== free) this.addObstacle(pick(), l, z)
-  }
-
-  private spawnRow(z: number): void {
-    if (this.stage === 'final') {
-      this.spawnFinalRow(z)
-      return
-    }
-    const lane = Math.floor(Math.random() * 3)
-    // حول البوابة نكتفي بالعملات
-    const nearGate = this.gate !== null && Math.abs(z - this.gate.position.z) < 12
-    if (this.quietRows > 0 || nearGate) {
-      if (this.quietRows > 0) this.quietRows -= 1
-      this.addCoins(lane, z, 3)
-      return
-    }
-    this.spawnRowNormal(lane, z)
-  }
-
-  private spawnRowNormal(lane: number, z: number): void {
-    const roll = Math.random()
-    if (roll < 0.3) {
-      this.addCoins(lane, z, 5)
-    } else if (roll < 0.55) {
-      this.addObstacle('crate', lane, z)
-      this.addCoins((lane + 1) % 3, z, 4)
-    } else if (roll < 0.7) {
-      for (let l = 0; l < 3; l++) this.addObstacle('crate', l, z)
-    } else if (roll < 0.85) {
-      this.addObstacle('barrier', lane, z)
-      this.addObstacle('cart', (lane + 1) % 3, z)
-    } else {
-      for (let l = 0; l < 3; l++) this.addObstacle('barrier', l, z)
-    }
+    this.rowsSinceFull += 1
+    this.fullStreak = 0
   }
 
   // ---------- التصادم ----------
@@ -1619,6 +1777,7 @@ export class Game {
       if (Math.abs(p.x - this.x) < 1 && Math.abs(p.z) < 1) {
         this.scene.remove(q.mesh)
         this.questionIcons = this.questionIcons.filter((i) => i !== q)
+        this.iconOut = false
         this.phase = 'question'
         this.cb.onQuestion(q.index)
         this.emit(true)
@@ -1657,20 +1816,16 @@ export class Game {
     const hud: Hud = {
       phase: this.phase,
       lives: this.lives,
-      score: Math.floor(this.score),
       coins: this.coinCount,
-      worldTime: Math.min(WORLD_SECONDS, Math.floor(this.worldTime)),
       countdown: this.countdown,
-      doubleLeft: Math.ceil(this.doubleT),
+      magnetLeft: Math.ceil(this.magnetT),
       shieldLeft: Math.ceil(this.shieldT),
       loading: this.pendingModels > 0,
-      worldIndex: this.worldIndex,
-      worldCount: this.worldCount,
-      worldName: WORLD_THEMES[Math.min(this.worldIndex, WORLD_THEMES.length - 1)].name,
-      final: this.stage === 'final',
-      finalLeft: Math.max(0, Math.ceil(FINAL_SECONDS - this.finalTime)),
+      stage: this.stageIndex,
+      answered: this.answered,
       catchT: this.phase === 'stumble' && this.catching ? Math.floor(this.stumbleT * 10) / 10 : -1,
       bumpT: this.bumpT >= 0 && this.aliMode === 'bump' ? Math.floor(this.bumpT * 10) / 10 : -1,
+      finishT: this.phase === 'finish' ? Math.floor(this.finishT * 10) / 10 : -1,
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return
@@ -1700,7 +1855,11 @@ export class Game {
       lane: this.lane,
       lives: this.lives,
       y: this.y,
-      worldTime: this.worldTime,
+      answered: this.answered,
+      stage: this.stageIndex,
+      speed: this.runSpeed() * this.speedFactor,
+      qClock: this.qClock,
+      iconOut: String(this.iconOut),
       obstacles: this.obstacles.length,
       coins: this.coinsList.length,
       questions: this.questionIcons.length,
