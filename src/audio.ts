@@ -98,6 +98,7 @@ export function setMuted(on: boolean): void {
     // التخزين ممنوع: يفضل الإعداد للجلسة دي بس
   }
   if (ctx) master.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, 0.02)
+  syncMusicMute()
 }
 
 // ---------- أدوات بناء الأصوات ----------
@@ -155,8 +156,11 @@ export function play(kind: Sfx): void {
     case 'jump':
       tone(o, t, 320, 0.16, { type: 'triangle', vol: 0.25, to: 720 })
       break
-    case 'slide':
-      noise(o, t, 0.25, { vol: 0.25, freq: 900, q: 0.7 })
+    case "slide":
+      // حفر في تراب: خشخشة واطية طويلة + حبيبات تراب متفرقة
+      noise(o, t, 0.45, { vol: 0.55, freq: 380, q: 0.8, type: "lowpass" })
+      noise(o, t, 0.35, { vol: 0.3, freq: 1400, q: 1.2 })
+      for (let i = 0; i < 9; i++) noise(o, t + Math.random() * 0.38, 0.04, { vol: 0.35 + Math.random() * 0.3, freq: 600 + Math.random() * 1800, q: 3 })
       break
     case 'hit':
       tone(o, t, 140, 0.35, { vol: 0.9, to: 45 })
@@ -211,83 +215,35 @@ export function play(kind: Sfx): void {
 }
 
 // ---------- الموسيقى ----------
-// حجاز على ري: ري، مي بيمول، فا دييز، صول، لا، سي بيمول، دو، ري
-const HIJAZ = [293.66, 311.13, 369.99, 392.0, 440.0, 466.16, 523.25, 587.33]
-// لحن من 32 خطوة (كل خطوة نص نوار)؛ رقم = درجة في المقام، -1 = سكتة
-const MELODY = [
-  0, -1, 2, 3, 4, -1, 3, 2, 3, 2, 1, -1, 0, -1, -1, -1,
-  4, -1, 5, 4, 3, 4, 5, 6, 7, -1, 6, 5, 4, 3, 2, 1,
-]
-// إيقاع مقسوم: دُم (D) وتِك (T)
-const DUM = [0, 4]
-const TEK = [1, 3, 6]
-
+// تراك "Desert Loop" (iamoneabe، رخصة CC0 من OpenGameArt) شغال على طول من أول لمسة في شاشة البداية لآخر اللعبة.
+const bgm = new Audio(import.meta.env.BASE_URL + "audio/desert_loop.mp3")
+bgm.loop = true
+bgm.preload = "auto"
+const BGM_VOL = 0.45
+bgm.volume = BGM_VOL
+bgm.muted = muted
 let musicOn = false
-let timer = 0
-let step = 0
-let nextTime = 0
-let tempo = 100
-// كل تشغيل للموسيقى له مخرج خاص؛ عند الإيقاف بيتقفل فورًا فالنوتات اللي اتجهزت قدام ما تتسمعش
-let session: GainNode | null = null
-// بنجهّز الموسيقى قدام بالمدة دي: المتصفح بيبطّأ المؤقتات لحد مرة في الثانية لما الصفحة تبقى في الخلفية
-// أو الجهاز مشغول، فلو الجدولة قصيرة الموسيقى بتتقطع
-const LOOKAHEAD = 1.3
 
-function pluck(out: AudioNode, t: number, freq: number, vol: number): void {
-  // صوت نقر يشبه العود: مثلث + نغمة أعلى خفيفة تخفت بسرعة
-  tone(out, t, freq, 0.35, { type: 'triangle', vol, attack: 0.003 })
-  tone(out, t, freq * 2, 0.12, { type: 'sine', vol: vol * 0.3, attack: 0.002 })
-}
-
-function schedule(): void {
-  if (!ctx || !session) return
-  const out = session
-  const stepDur = 60 / tempo / 2
-  // لو المؤقت اتأخر جامد (الصفحة كانت مقفولة)، ما نشغّلش كومة نوتات فايتة مرة واحدة
-  if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.05
-  while (nextTime < ctx.currentTime + LOOKAHEAD) {
-    const s = step % 32
-    const deg = MELODY[s]
-    if (deg >= 0) pluck(out, nextTime, HIJAZ[deg], 0.5)
-    const b = s % 8
-    if (DUM.includes(b)) tone(out, nextTime, 110, 0.22, { vol: 0.9, to: 55 })
-    if (TEK.includes(b)) noise(out, nextTime, 0.06, { vol: 0.35, freq: 3500, q: 1.5 })
-    // باص خفيف على أول كل مازورة
-    if (b === 0) tone(out, nextTime, HIJAZ[deg >= 0 ? deg % 3 : 0] / 2, stepDur * 3, { type: 'sine', vol: 0.35 })
-    nextTime += stepDur
-    step++
-  }
-}
-
-/** يشغّل الموسيقى (لو شغالة بالفعل يغيّر السرعة بس). stage من 0 لـ 3 */
-export function startMusic(stage: number): void {
-  tempo = 100 + stage * 8
-  if (!ctx || musicOn) return
+function startBgm(): void {
+  if (musicOn) return
   musicOn = true
-  step = 0
-  nextTime = ctx.currentTime + 0.05
-  musicBus.gain.setTargetAtTime(MUSIC_VOL, ctx.currentTime, 0.05)
-  session = ctx.createGain()
-  session.connect(musicBus)
-  schedule()
-  timer = window.setInterval(schedule, 100)
+  void bgm.play().catch(() => { musicOn = false })
 }
+// المتصفح ما بيسمحش بالتشغيل غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل التراك
+for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); startBgm() })
 
-export function stopMusic(): void {
-  if (!musicOn) return
-  musicOn = false
-  window.clearInterval(timer)
-  if (ctx && session) {
-    // نقفل المخرج بسرعة (fade قصير عشان ما يطقّش)، ونفصله بعد ما النوتات المتجهزة تخلص
-    const s = session
-    s.gain.setTargetAtTime(0, ctx.currentTime, 0.03)
-    window.setTimeout(() => s.disconnect(), (LOOKAHEAD + 0.6) * 1000)
-  }
-  session = null
+/** التراك شغال طول الوقت؛ دي بتتأكد إنه شغال بس */
+export function startMusic(_stage: number): void {
+  startBgm()
 }
+/** التراك ما بيقفش (طلب المستخدم 17 ديسمبر) */
+export function stopMusic(): void {}
 
 /** يوطّي الموسيقى وقت السؤال عشان الطالب يركّز */
 export function duckMusic(on: boolean): void {
-  if (!ctx) return
-  musicBus.gain.setTargetAtTime(on ? MUSIC_VOL * 0.3 : MUSIC_VOL, ctx.currentTime, 0.15)
+  bgm.volume = on ? BGM_VOL * 0.35 : BGM_VOL
+}
+
+export function syncMusicMute(): void {
+  bgm.muted = muted
 }
