@@ -44,20 +44,21 @@ const EDGE_LINES = ['استنى يا مهيب! مش هتفلت مني!', 'راي
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/round/${name}.webp`
 
-const ar = (n: number): string => n.toLocaleString('ar-EG')
+// كل الأرقام في اللعبة بالإنجليزي (طلب المستخدم 17 ديسمبر)
+const num = (n: number): string => n.toLocaleString('en-US')
 /** "سؤال واحد / سؤالين / 3 أسئلة / 11 سؤال" */
 function questionsWord(n: number): string {
   if (n === 1) return 'سؤال واحد'
   if (n === 2) return 'سؤالين'
-  if (n >= 3 && n <= 10) return `${ar(n)} أسئلة`
-  return `${ar(n)} سؤال`
+  if (n >= 3 && n <= 10) return `${num(n)} أسئلة`
+  return `${num(n)} سؤال`
 }
 /** "ثانية واحدة / ثانيتين / 5 ثواني / 21 ثانية" */
 function secondsWord(n: number): string {
   if (n <= 1) return 'ثانية واحدة'
   if (n === 2) return 'ثانيتين'
-  if (n <= 10) return `${ar(n)} ثواني`
-  return `${ar(n)} ثانية`
+  if (n <= 10) return `${num(n)} ثواني`
+  return `${num(n)} ثانية`
 }
 
 const INITIAL_HUD: Hud = {
@@ -341,10 +342,10 @@ export default function App() {
         <div className="hud">
           <div className="hud-item">{'❤'.repeat(hud.lives)}{'♡'.repeat(Math.max(0, MAX_LIVES - hud.lives))}</div>
           <div className="hud-item hud-score">
-            النقاط {ar(score)}
-            {scorePop && <span key={scorePop.key} className="score-pop">+{ar(scorePop.points)}</span>}
+            النقاط {num(score)}
+            {scorePop && <span key={scorePop.key} className="score-pop">+{num(scorePop.points)}</span>}
           </div>
-          <div className="hud-item">🪙 {ar(hud.coins)}</div>
+          <div className="hud-item">🪙 {num(hud.coins)}</div>
           <div className="hud-time">{STAGES[hud.stage].icon} {STAGES[hud.stage].name}</div>
         </div>
       )}
@@ -390,10 +391,10 @@ export default function App() {
         <div className="effects">
           {hud.magnetLeft > 0 && (
             <span>
-              <img src={roundUrl('magnet-pickup')} alt="" /> {ar(hud.magnetLeft)}
+              <img src={roundUrl('magnet-pickup')} alt="" /> {num(hud.magnetLeft)}
             </span>
           )}
-          {hud.shieldLeft > 0 && <span>🛡 {ar(hud.shieldLeft)}</span>}
+          {hud.shieldLeft > 0 && <span>🛡 {num(hud.shieldLeft)}</span>}
         </div>
       )}
 
@@ -404,7 +405,7 @@ export default function App() {
         </div>
       )}
 
-      {hud.phase === 'countdown' && <div className="countdown">{ar(hud.countdown)}</div>}
+      {hud.phase === 'countdown' && <div className="countdown">{num(hud.countdown)}</div>}
 
       {hud.phase === 'ready' && screen === 'none' && (
         <div className="overlay ready">
@@ -412,7 +413,7 @@ export default function App() {
           <p className="unit-line">
             {UNIT.grade} • {UNIT.name}: {UNIT.title}
           </p>
-          {best > 0 && <p className="best-line">أحسن نقاط ليك: {ar(best)}</p>}
+          {best > 0 && <p className="best-line">أحسن نقاط ليك: {num(best)}</p>}
           <div className="start-buttons">
             <button disabled={hud.loading} onClick={startRound}>
               {hud.loading ? 'جاري التحميل…' : 'ابدأ'}
@@ -440,7 +441,7 @@ export default function App() {
       {shown && (
         <div className="quiz-backdrop">
           <div className="quiz-card">
-            <div className="quiz-timer">{feedback ? '⏱' : `${ar(secondsLeft)} ثانية`}</div>
+            <div className="quiz-timer">{feedback ? '⏱' : `${num(secondsLeft)} ثانية`}</div>
             <h2>{shown.q.text}</h2>
             <div className="quiz-answers">
               {shown.choices.map((c, i) => {
@@ -455,7 +456,7 @@ export default function App() {
             </div>
             {feedback && (
               <div className={'quiz-verdict ' + (feedback.ok ? 'right' : 'wrong')}>
-                {feedback.ok ? `صح! +${ar(feedback.points)}` : feedback.pick === null ? 'الوقت خلص' : 'غلط'}
+                {feedback.ok ? `صح! +${num(feedback.points)}` : feedback.pick === null ? 'الوقت خلص' : 'غلط'}
               </div>
             )}
           </div>
@@ -485,11 +486,11 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
         </div>
         <h2>{v.title}</h2>
         <div className="big-score">
-          <CountUp to={s.score} format={ar} />
+          <CountUp to={s.score} format={num} />
         </div>
         <div className="score-label">نقطة</div>
         <div className="correct-line">
-          جاوبت {ar(s.correct)} من {ar(QUESTION_COUNT)}
+          جاوبت {num(s.correct)} من {num(QUESTION_COUNT)}
         </div>
         <div className="marks">
           {s.marks.map((m, i) => (
@@ -501,11 +502,11 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
         {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} للقلعة</div>}
         <div className="stats">
           {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
-          <div>🪙 {ar(s.coins)} عملة</div>
+          <div>🪙 {num(s.coins)} عملة</div>
           {s.rank > 0 && (
             <div>
-              🏆 ترتيبك {ar(s.rank)}
-              {climbed > 0 && <span className="climb"> (طلعت {ar(climbed)})</span>}
+              🏆 ترتيبك {num(s.rank)}
+              {climbed > 0 && <span className="climb"> (طلعت {num(climbed)})</span>}
             </div>
           )}
         </div>
@@ -588,7 +589,7 @@ function Board(props: { onBack(): void }) {
                 <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
                 <Avatar name={e.name} size={i === 1 ? 54 : 44} />
                 <div className="pname">{e.name}</div>
-                <div className="pscore">{ar(e.score)}</div>
+                <div className="pscore">{num(e.score)}</div>
                 <div className="block" />
               </div>
             ) : (
@@ -599,10 +600,10 @@ function Board(props: { onBack(): void }) {
         <div className="rows">
           {rest.map((e, i) => (
             <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
-              <span className="rk">{ar(i + 4)}</span>
+              <span className="rk">{num(i + 4)}</span>
               <Avatar name={e.name} />
               <span className="nm">{e.name}</span>
-              <span className="sc">{ar(e.score)}</span>
+              <span className="sc">{num(e.score)}</span>
             </div>
           ))}
         </div>
@@ -610,10 +611,10 @@ function Board(props: { onBack(): void }) {
       <div className="my-rank">
         {meIdx >= 0 ? (
           <>
-            <span className="rk">{ar(meIdx + 1)}</span>
+            <span className="rk">{num(meIdx + 1)}</span>
             <Avatar name="أنت" />
             <span className="nm">ترتيبك</span>
-            <span className="sc">{ar(list[meIdx].score)}</span>
+            <span className="sc">{num(list[meIdx].score)}</span>
           </>
         ) : (
           <span className="nm">لسه ملعبتش الأسبوع ده.. العب وادخل الترتيب</span>

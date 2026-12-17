@@ -61,15 +61,15 @@ export const STAGES: StageTheme[] = [
     sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
   },
   {
-    name: 'العصر', icon: '🌤️', from: 5, speed: 1.25, gap: 15, mix: [0.25, 0.3, 0.28, 0.17], fullGap: 1,
+    name: 'العصر', icon: '🌤️', from: 4, speed: 1.25, gap: 15, mix: [0.25, 0.3, 0.28, 0.17], fullGap: 1,
     sky: 0x9cc6e6, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
   },
   {
-    name: 'المغرب', icon: '🌇', from: 11, speed: 1.5, gap: 16, mix: [0.15, 0.25, 0.35, 0.25], fullGap: 1,
+    name: 'المغرب', icon: '🌇', from: 8, speed: 1.5, gap: 16, mix: [0.15, 0.25, 0.35, 0.25], fullGap: 1,
     sky: 0xf0a070, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
   },
   {
-    name: 'الليل', icon: '🌙', from: 16, speed: 1.75, gap: 17, mix: [0.1, 0.2, 0.4, 0.3], fullGap: 0,
+    name: 'الليل', icon: '🌙', from: 14, speed: 1.75, gap: 17, mix: [0.1, 0.2, 0.4, 0.3], fullGap: 0,
     sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
   },
 ]
@@ -96,8 +96,9 @@ export interface GameCallbacks {
 
 export const MAGNET_SECONDS = 10
 export const SHIELD_SECONDS = 10
-// المغناطيس يسحب العملات اللي قدام المدرس لحد المسافة دي في المسارات الثلاثة
-const MAGNET_RANGE = 34
+// المغناطيس ما يسحبش عملات من قدام: العملة تتسحب لما توصل لمستوى المدرس (في أي مسار من الثلاثة)،
+// يعني لما تبقى على نفس الخط معاه، وتطير له من الجنب (طلب المستخدم 17 ديسمبر)
+const MAGNET_REACH = 1.6
 
 export const MAX_LIVES = 3
 
@@ -1588,10 +1589,10 @@ export class Game {
     const dz = speed * dt
     for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
     for (const o of this.obstacles) o.mesh.position.z += dz
-    // المغناطيس: أي عملة قدام المدرس لحد MAGNET_RANGE في المسارات الثلاثة تتسحب وتطير ناحيته
+    // المغناطيس: العملة اللي توصل لمستوى المدرس في أي مسار تتسحب وتطير له من الجنب
     const pulling = this.magnetT > 0 && (this.phase === 'running' || this.phase === 'finish')
     for (const c of this.coinsList) {
-      if (!c.pulled && pulling && c.mesh.position.z > -MAGNET_RANGE && c.mesh.position.z < 1.5) {
+      if (!c.pulled && pulling && c.mesh.position.z > -MAGNET_REACH && c.mesh.position.z < 1.5) {
         c.pulled = true
         c.pullT = 0
         // نخفي ظل العملة الأرضي وهي طايرة
@@ -1603,7 +1604,7 @@ export class Game {
         const target = new THREE.Vector3(this.x, this.y + 1.2, 0.2)
         const to = target.sub(c.mesh.position)
         const dist = to.length()
-        const step = (14 + 70 * c.pullT) * dt
+        const step = (24 + 90 * c.pullT) * dt
         if (dist <= Math.max(0.45, step)) {
           c.taken = true
           this.coinCount += 1

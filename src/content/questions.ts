@@ -22,11 +22,12 @@ export const UNIT = {
   title: 'مصر بين الماضي والحاضر',
 }
 
-// الجولة: 20 سؤالًا بالترتيب: 5 سهلة (الصبح)، 6 متوسطة (العصر)، 9 صعبة (المغرب والليل)
+// الجولة: 20 سؤالًا بالترتيب: 4 سهلة (الصبح)، 4 متوسطة (العصر)، 12 صعبة (6 المغرب + 6 الليل)
+// لازم يفضل مطابق لحدود المراحل في STAGES (Game.ts)
 export const ROUND_PLAN: Array<[Level, number]> = [
-  ['easy', 5],
-  ['medium', 6],
-  ['hard', 9],
+  ['easy', 4],
+  ['medium', 4],
+  ['hard', 12],
 ]
 
 const SETS: Array<[string, string, string, string]> = [
@@ -38,7 +39,7 @@ const SETS: Array<[string, string, string, string]> = [
   ['القلم', 'الكتاب', 'الكراسة', 'المسطرة'],
 ]
 const LEVEL_NAME: Record<Level, string> = { easy: 'سهل', medium: 'متوسط', hard: 'صعب' }
-const arNum = (n: number): string => n.toLocaleString('ar-EG')
+const num = (n: number): string => n.toLocaleString('en-US')
 
 function samples(level: Level, count: number): Question[] {
   const out: Question[] = []
@@ -47,7 +48,7 @@ function samples(level: Level, count: number): Question[] {
     const correct = (i * 7 + level.length) % 4
     out.push({
       id: `sample-${level}-${i + 1}`,
-      text: `سؤال تجريبي (${LEVEL_NAME[level]} ${arNum(i + 1)}): اختار «${choices[correct]}».`,
+      text: `سؤال تجريبي (${LEVEL_NAME[level]} ${num(i + 1)}): اختار «${choices[correct]}».`,
       choices,
       correct,
       level,
