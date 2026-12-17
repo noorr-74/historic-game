@@ -57,19 +57,19 @@ export interface StageTheme {
 }
 export const STAGES: StageTheme[] = [
   {
-    name: 'الصبح', icon: '☀️', from: 0, speed: 1.0, gap: 15, mix: [0.35, 0.35, 0.18, 0.12], fullGap: 2,
+    name: 'الصبح', icon: '☀️', from: 0, speed: 1.15, gap: 14, mix: [0.3, 0.35, 0.22, 0.13], fullGap: 2,
     sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
   },
   {
-    name: 'العصر', icon: '🌤️', from: 4, speed: 1.25, gap: 15, mix: [0.25, 0.3, 0.28, 0.17], fullGap: 1,
+    name: 'العصر', icon: '🌤️', from: 4, speed: 1.4, gap: 14, mix: [0.2, 0.3, 0.3, 0.2], fullGap: 1,
     sky: 0x9cc6e6, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
   },
   {
-    name: 'المغرب', icon: '🌇', from: 8, speed: 1.5, gap: 16, mix: [0.15, 0.25, 0.35, 0.25], fullGap: 1,
+    name: 'المغرب', icon: '🌇', from: 8, speed: 1.65, gap: 15, mix: [0.1, 0.25, 0.38, 0.27], fullGap: 1,
     sky: 0xf0a070, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
   },
   {
-    name: 'الليل', icon: '🌙', from: 14, speed: 1.75, gap: 17, mix: [0.1, 0.2, 0.4, 0.3], fullGap: 0,
+    name: 'الليل', icon: '🌙', from: 14, speed: 1.9, gap: 16, mix: [0.05, 0.2, 0.42, 0.33], fullGap: 0,
     sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
   },
 ]
@@ -119,6 +119,11 @@ const FIRST_ROW_SECONDS = 3.0
 const BASE_SPEED = 15
 // سرعة الانتقال من مضاعف سرعة مرحلة للتالية (لكل ثانية)، فلا تقفز السرعة فجأة
 const SPEED_LERP = 0.5
+// جوه كل مرحلة السرعة تزيد 3% مع كل سؤال يتجاوب (فالصعوبة بتطلع بالتدريج مش بس عند تغيير المرحلة)
+const SPEED_PER_QUESTION = 0.03
+// لو صفين كاملين جايين ورا بعض في أقل من الوقت ده، التاني لازم يبقى مظلات (تتزحلق تحتهم بزحلقة واحدة):
+// صندوقين ورا بعض محتاجين قفزتين، والقفزة الواحدة 0.68 ث
+const DOUBLE_CRATE_MIN_SECONDS = 0.62
 // سرعة تبدّل ألوان السماء والإضاءة بين مراحل اليوم (لكل ثانية؛ ~5 ثوانٍ للانتقال)
 const ENV_LERP = 0.7
 const INVULN_SECONDS = 2
@@ -436,6 +441,7 @@ export class Game {
   // صفوف عادية من آخر صف كامل، وعدد الصفوف الكاملة المتتالية
   private rowsSinceFull = 99
   private fullStreak = 0
+  private lastFullKind: ObstacleKind = 'barrier'
   // المحاولة الإضافية كمكافأة مرة واحدة فقط في الجولة
   private lifeGiven = false
   private finishT = 0
@@ -869,12 +875,18 @@ export class Game {
     return BASE_SPEED * this.speedMult
   }
 
+  // مضاعف السرعة المطلوب الآن: سرعة المرحلة، وتزيد شوية مع كل سؤال يتجاوب جوه نفس المرحلة
+  private targetMult(): number {
+    const st = STAGES[this.stageIndex]
+    return st.speed * (1 + SPEED_PER_QUESTION * Math.max(0, this.answered - st.from))
+  }
+
   // المسافة اللي هيقطعها الشارع خلال seconds ثانية جري، بحسب تسارع البداية واقتراب السرعة من سرعة المرحلة
   private predictDistance(seconds: number): number {
     let dist = 0
     let factor = this.speedFactor
     let mult = this.speedMult
-    const target = STAGES[this.stageIndex].speed
+    const target = this.targetMult()
     for (let t = 0; t < seconds; t += 0.1) {
       factor = Math.min(1, factor + 0.1 / 3.5)
       mult += (target - mult) * Math.min(1, 0.1 * SPEED_LERP)
@@ -1198,7 +1210,7 @@ export class Game {
       this.bumpT += dt
       if (this.bumpT >= BUMP_TOTAL) this.endBump()
     }
-    if (moving) this.speedMult += (STAGES[this.stageIndex].speed - this.speedMult) * Math.min(1, dt * SPEED_LERP)
+    if (moving) this.speedMult += (this.targetMult() - this.speedMult) * Math.min(1, dt * SPEED_LERP)
     // التعثر يبطّئ الجري لحظة فيقترب محمد علي
     let speed = moving ? this.runSpeed() * this.speedFactor * (1 - 0.35 * this.bumpPulse()) : 0
 
@@ -1749,8 +1761,13 @@ export class Game {
       for (let l = 0; l < 3; l++) if (l !== lane) this.addObstacle(pick(), l, z)
       this.addCoins(lane, z, 3)
     } else {
-      const kind: ObstacleKind = Math.random() < 0.5 ? 'crate' : 'barrier'
+      let kind: ObstacleKind = Math.random() < 0.5 ? 'crate' : 'barrier'
+      // صندوقين ورا بعض بسرعة: التاني يبقى مظلات عشان دايمًا يكون فيه طريقة تعدّي
+      // (الصف بيوصل بعد كام ثانية والسرعة ممكن تكون زادت؛ ناخد الأسرع)
+      const rowSeconds = st.gap / Math.max(this.runSpeed(), BASE_SPEED * this.targetMult())
+      if (this.fullStreak > 0 && this.lastFullKind === 'crate' && rowSeconds < DOUBLE_CRATE_MIN_SECONDS) kind = 'barrier'
       for (let l = 0; l < 3; l++) this.addObstacle(kind, l, z)
+      this.lastFullKind = kind
       this.rowsSinceFull = 0
       this.fullStreak += 1
       return
