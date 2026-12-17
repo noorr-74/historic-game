@@ -7,14 +7,16 @@ export type Sfx =
   | 'question' | 'correct' | 'wrong' | 'tick' | 'go' | 'reward' | 'stage' | 'win' | 'caught' | 'click'
 
 const MUTE_KEY = 'hg.muted'
-const MUSIC_VOL = 0.11
-const SFX_VOL = 0.5
+// (اتعلّوا 17 ديسمبر: المستخدم ما كانش سامع؛ الـ compressor تحت بيمنع التشويش لو الأصوات اتجمعت)
+const MUSIC_VOL = 0.3
+const SFX_VOL = 0.9
 
 let ctx: AudioContext | null = null
 let master: GainNode
 let sfxBus: GainNode
 let musicBus: GainNode
 let noiseBuf: AudioBuffer
+let analyser: AnalyserNode | null = null
 let muted = readMuted()
 
 function readMuted(): boolean {
@@ -30,10 +32,30 @@ export function unlock(): void {
   if (!ctx) {
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     if (!AC) return
+    // الأيفون لما يكون على الصامت بيكتم Web Audio؛ ده بيخليه يتعامل معاه زي صوت فيديو/لعبة (Safari 16.4+)
+    const nav = navigator as unknown as { audioSession?: { type: string } }
+    if (nav.audioSession) {
+      try {
+        nav.audioSession.type = 'playback'
+      } catch {
+        // مش مدعوم: نكمل عادي
+      }
+    }
     ctx = new AC()
     master = ctx.createGain()
     master.gain.value = muted ? 0 : 1
-    master.connect(ctx.destination)
+    const comp = ctx.createDynamicsCompressor()
+    comp.threshold.value = -14
+    comp.ratio.value = 6
+    master.connect(comp).connect(ctx.destination)
+    if (import.meta.env.DEV) {
+      analyser = ctx.createAnalyser()
+      comp.connect(analyser)
+    }
+    // لو الصفحة رجعت بعد ما الطالب خرج منها، أو الصوت اتوقف لأي سبب: أي لمسة ترجّعه
+    window.addEventListener('pointerdown', () => {
+      if (ctx && ctx.state !== 'running') void ctx.resume()
+    })
     sfxBus = ctx.createGain()
     sfxBus.gain.value = SFX_VOL
     sfxBus.connect(master)
@@ -45,6 +67,24 @@ export function unlock(): void {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
   }
   if (ctx.state === 'suspended') void ctx.resume()
+}
+
+// أداة فحص في وضع التطوير بس
+if (import.meta.env.DEV) {
+  ;(window as unknown as { __audio: object }).__audio = {
+    state: () => ctx?.state ?? 'none',
+    music: () => musicOn,
+    muted: () => muted,
+    gain: () => (ctx ? master.gain.value : -1),
+    stop: () => stopMusic(),
+    /** أعلى قيمة للإشارة الخارجة دلوقتي (0 = صمت) */
+    level: () => {
+      if (!analyser) return -1
+      const d = new Float32Array(analyser.fftSize)
+      analyser.getFloatTimeDomainData(d)
+      return d.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
+    },
+  }
 }
 
 export function isMuted(): boolean {
@@ -187,25 +227,33 @@ let timer = 0
 let step = 0
 let nextTime = 0
 let tempo = 100
+// كل تشغيل للموسيقى له مخرج خاص؛ عند الإيقاف بيتقفل فورًا فالنوتات اللي اتجهزت قدام ما تتسمعش
+let session: GainNode | null = null
+// بنجهّز الموسيقى قدام بالمدة دي: المتصفح بيبطّأ المؤقتات لحد مرة في الثانية لما الصفحة تبقى في الخلفية
+// أو الجهاز مشغول، فلو الجدولة قصيرة الموسيقى بتتقطع
+const LOOKAHEAD = 1.3
 
-function pluck(t: number, freq: number, vol: number): void {
+function pluck(out: AudioNode, t: number, freq: number, vol: number): void {
   // صوت نقر يشبه العود: مثلث + نغمة أعلى خفيفة تخفت بسرعة
-  tone(musicBus, t, freq, 0.35, { type: 'triangle', vol, attack: 0.003 })
-  tone(musicBus, t, freq * 2, 0.12, { type: 'sine', vol: vol * 0.3, attack: 0.002 })
+  tone(out, t, freq, 0.35, { type: 'triangle', vol, attack: 0.003 })
+  tone(out, t, freq * 2, 0.12, { type: 'sine', vol: vol * 0.3, attack: 0.002 })
 }
 
 function schedule(): void {
-  if (!ctx) return
+  if (!ctx || !session) return
+  const out = session
   const stepDur = 60 / tempo / 2
-  while (nextTime < ctx.currentTime + 0.25) {
+  // لو المؤقت اتأخر جامد (الصفحة كانت مقفولة)، ما نشغّلش كومة نوتات فايتة مرة واحدة
+  if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.05
+  while (nextTime < ctx.currentTime + LOOKAHEAD) {
     const s = step % 32
     const deg = MELODY[s]
-    if (deg >= 0) pluck(nextTime, HIJAZ[deg], 0.5)
+    if (deg >= 0) pluck(out, nextTime, HIJAZ[deg], 0.5)
     const b = s % 8
-    if (DUM.includes(b)) tone(musicBus, nextTime, 110, 0.22, { vol: 0.9, to: 55 })
-    if (TEK.includes(b)) noise(musicBus, nextTime, 0.06, { vol: 0.35, freq: 3500, q: 1.5 })
+    if (DUM.includes(b)) tone(out, nextTime, 110, 0.22, { vol: 0.9, to: 55 })
+    if (TEK.includes(b)) noise(out, nextTime, 0.06, { vol: 0.35, freq: 3500, q: 1.5 })
     // باص خفيف على أول كل مازورة
-    if (b === 0) tone(musicBus, nextTime, HIJAZ[deg >= 0 ? deg % 3 : 0] / 2, stepDur * 3, { type: 'sine', vol: 0.35 })
+    if (b === 0) tone(out, nextTime, HIJAZ[deg >= 0 ? deg % 3 : 0] / 2, stepDur * 3, { type: 'sine', vol: 0.35 })
     nextTime += stepDur
     step++
   }
@@ -219,14 +267,23 @@ export function startMusic(stage: number): void {
   step = 0
   nextTime = ctx.currentTime + 0.05
   musicBus.gain.setTargetAtTime(MUSIC_VOL, ctx.currentTime, 0.05)
+  session = ctx.createGain()
+  session.connect(musicBus)
   schedule()
-  timer = window.setInterval(schedule, 60)
+  timer = window.setInterval(schedule, 100)
 }
 
 export function stopMusic(): void {
   if (!musicOn) return
   musicOn = false
   window.clearInterval(timer)
+  if (ctx && session) {
+    // نقفل المخرج بسرعة (fade قصير عشان ما يطقّش)، ونفصله بعد ما النوتات المتجهزة تخلص
+    const s = session
+    s.gain.setTargetAtTime(0, ctx.currentTime, 0.03)
+    window.setTimeout(() => s.disconnect(), (LOOKAHEAD + 0.6) * 1000)
+  }
+  session = null
 }
 
 /** يوطّي الموسيقى وقت السؤال عشان الطالب يركّز */
