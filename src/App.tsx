@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FINISH_CARDS_AT,
+  FIREWORKS_AT,
   Game,
   MAX_LIVES,
   QUESTION_COUNT,
@@ -327,11 +328,15 @@ export default function App() {
   }, [edgeOn])
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
-  // لقطة الوصول للقلعة (والألعاب النارية تفضل ورا كارت الفوز)
-  const winScene = hud.phase === 'finish' && hud.finishT >= FINISH_CARDS_AT
-  const winBehindCard = hud.phase === 'complete'
+  // لقطة الوصول للقلعة: المستر يجري لوحده والشارع واقف، الألعاب النارية تبدأ وهو جاري، وبعدين صور الاحتفال
+  // والحوار، والألعاب النارية تفضل ورا كارت الفوز
+  const finishing = hud.phase === 'finish'
+  const winScene = finishing && hud.finishT >= FINISH_CARDS_AT
+  const winT = hud.finishT - FINISH_CARDS_AT
+  const fireworksOn = (finishing && hud.finishT >= FIREWORKS_AT) || (hud.phase === 'complete' && !!summary?.won)
 
-  const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete' && !winScene
+  // الـHUD يختفي في لقطة الوصول كلها
+  const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete' && !finishing
   const showCard = ended && summary !== null && screen === 'none'
 
   return (
@@ -370,16 +375,16 @@ export default function App() {
         <div key={'t' + lineIdx} className="bubble bubble-teacher">{lines.teacher}</div>
       )}
 
-      {(winScene || (winBehindCard && summary?.won)) && (
-        <div className="win-scene">
+      {(fireworksOn || winScene) && (
+        <div className={'win-scene' + (winScene ? ' dim' : '')}>
           <Fireworks />
           {winScene && (
             <>
               <div className="win-title">🏰 وصلت القلعة!</div>
               <img className="win-ali" src={roundUrl('win-ali')} alt="" />
               <img className="win-teacher" src={roundUrl('win-teacher')} alt="" />
-              {hud.finishT >= 1.4 && hud.finishT < 3.6 && <div className="bubble bubble-win-ali">استنى.. نفسي اتقطع..</div>}
-              {hud.finishT >= 3.3 && <div className="bubble bubble-win-teacher">المرة الجاية ذاكر يا باشا</div>}
+              {winT >= 0.7 && winT < 2.9 && <div className="bubble bubble-win-ali">استنى.. نفسي اتقطع..</div>}
+              {winT >= 2.6 && <div className="bubble bubble-win-teacher">المرة الجاية ذاكر يا باشا</div>}
             </>
           )}
         </div>

@@ -83,10 +83,16 @@ export function stageOf(question: number): number {
 const FIRST_QUESTION_SECONDS = 8
 const QUESTION_GAP = 15
 const RETRY_GAP = 8
-// مدة لقطة الوصول للقلعة قبل كارت النتيجة
-export const WIN_SECONDS = 5.6
-// لحظة ظهور صور الاحتفال داخل لقطة الوصول (المجسمات تختفي خلفها)
-export const FINISH_CARDS_AT = 0.7
+// الوصول للقلعة: الشارع يقف، والمستر يكمل جري لوحده في نص الطريق ناحية القلعة لحد ما يبعد،
+// وبعدها تظهر صور الاحتفال والحوار، وفي الآخر كارت النتيجة
+// لحظة ظهور صور الاحتفال (المجسمات تختفي خلفها)
+export const FINISH_CARDS_AT = 3.0
+// الألعاب النارية تبدأ وهو لسه بيجري ناحية القلعة
+export const FIREWORKS_AT = 1.2
+// مدة اللقطة كلها قبل كارت النتيجة (الاحتفال ياخد 4.9 ث بعد ما يوصل)
+export const WIN_SECONDS = FINISH_CARDS_AT + 4.9
+// سرعة جري المستر ناحية القلعة والشارع واقف
+const FINISH_RUN_SPEED = 13
 
 export interface GameCallbacks {
   onHud(hud: Hud): void
@@ -445,6 +451,8 @@ export class Game {
   // المحاولة الإضافية كمكافأة مرة واحدة فقط في الجولة
   private lifeGiven = false
   private finishT = 0
+  // مكان المستر وهو بيجري ناحية القلعة في لقطة الوصول
+  private finishZ = 0
 
   private groundMat = new THREE.MeshLambertMaterial({ color: STAGES[0].ground })
   private sidewalkMat = new THREE.MeshLambertMaterial({ color: STAGES[0].sidewalk })
@@ -636,7 +644,7 @@ export class Game {
     this.emit(true)
   }
 
-  // الوصول للقلعة: الطريق يفضى من العوائق، المدرس يبطّئ ويقف، والواجهة تعرض لقطة الاحتفال
+  // الوصول للقلعة: الطريق يفضى من العوائق والشارع يقف، والمستر يجري لوحده في نص الطريق ناحية القلعة
   private startFinish(): void {
     this.endBump()
     for (const o of this.obstacles) this.scene.remove(o.mesh)
@@ -645,9 +653,13 @@ export class Game {
     this.questionIcons = []
     this.iconOut = false
     this.slideT = 0
+    this.jumpBuffer = 0
+    this.magnetT = 0
+    this.shieldT = 0
+    this.lane = 1
     this.phase = 'finish'
     this.finishT = 0
-    this.speedFactor = 0.6
+    this.finishZ = 0
     this.emit(true)
   }
 
@@ -1022,6 +1034,7 @@ export class Game {
     this.qClock = 0
     this.qDue = FIRST_QUESTION_SECONDS
     this.finishT = 0
+    this.finishZ = 0
     this.rowsSinceFull = 99
     this.fullStreak = 0
     this.bumpT = -1
@@ -1100,8 +1113,9 @@ export class Game {
     else if (k === 'ArrowDown' || k === 's') this.slide()
   }
 
+  // التحكم يشتغل بس والجري شغال: أثناء العد 3-2-1 المستر ما يتحركش يمين ولا شمال ولا ينط ولا يتزحلق
   private canControl(): boolean {
-    return this.phase === 'running' || this.phase === 'countdown'
+    return this.phase === 'running'
   }
   private moveLane(dir: number): void {
     if (!this.canControl()) return
@@ -1215,10 +1229,22 @@ export class Game {
     let speed = moving ? this.runSpeed() * this.speedFactor * (1 - 0.35 * this.bumpPulse()) : 0
 
     if (this.phase === 'finish') {
-      // يبطّئ لحد ما يقف قدام القلعة، ثم كارت النتيجة
+      // الشارع واقف (speed = 0) والمستر هو اللي بيجري قدام ناحية القلعة، يبدأ بنص السرعة ويوصل لسرعته في نص ثانية
       this.finishT += dt
-      speed = this.runSpeed() * this.speedFactor * (1 - ease(this.finishT / 1.4))
-      this.runPhase += dt * (6 + speed * 0.45)
+      speed = 0
+      const v = FINISH_RUN_SPEED * (0.5 + 0.5 * ease(this.finishT / 0.5))
+      this.finishZ -= v * dt
+      this.runPhase += dt * (6 + v * 0.45)
+      // العملات اللي في طريقه يلمّها وهو جاري
+      for (const c of this.coinsList) {
+        const p = c.mesh.position
+        if (!c.taken && Math.abs(p.x - this.x) < 0.9 && Math.abs(p.z - this.finishZ) < 0.9) {
+          c.taken = true
+          this.coinCount += 1
+          this.scene.remove(c.mesh)
+        }
+      }
+      this.coinsList = this.coinsList.filter((c) => !c.taken)
       if (this.finishT >= WIN_SECONDS) this.phase = 'complete'
     }
 
@@ -1285,9 +1311,11 @@ export class Game {
     }
     if (this.invuln > 0) this.invuln -= dt
     this.player.root.position.x = this.x
+    // في لقطة الوصول المستر بيجري لقدام والشارع واقف؛ غير كده مكانه ثابت عند z=0
+    this.player.root.position.z = this.phase === 'finish' || this.phase === 'complete' ? this.finishZ : 0
     // ظل المدرس يبقى على الأرض ويصغر كلما ارتفع في القفز
     const lift = 1 / (1 + this.y * 0.6)
-    this.playerShadow.position.set(this.x, 0.05, 0.1)
+    this.playerShadow.position.set(this.x, 0.05, this.player.root.position.z + 0.1)
     this.playerShadow.scale.set(1.4 * lift, 1.0 * lift, 1)
     this.playerShadow.visible =
       this.phase === 'running' || this.phase === 'countdown' || this.phase === 'question' ||
