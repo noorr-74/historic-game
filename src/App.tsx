@@ -11,6 +11,7 @@ import {
 } from './game/Game'
 import { UNIT, type Question } from './content/questions'
 import * as progress from './progress'
+import * as audio from './audio'
 import { Fireworks } from './ui/Fireworks'
 import { CountUp } from './ui/CountUp'
 
@@ -145,7 +146,9 @@ export default function App() {
     if (!mount) return
     const game = new Game(mount, {
       onHud: setHud,
+      onSound: (kind) => audio.play(kind),
       onReward: (kind) => {
+        audio.play('reward')
         setReward(kind)
         window.clearTimeout(rewardTimer.current)
         rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
@@ -154,6 +157,7 @@ export default function App() {
         const q = roundRef.current[index]
         if (!q) return
         progress.markSeen(q)
+        audio.play('question')
         const { choices, correct } = shuffledChoices(q)
         const t = performance.now()
         setNow(t)
@@ -189,6 +193,9 @@ export default function App() {
   }, [])
 
   const startRound = useCallback(() => {
+    // الصوت لازم يتفتح من جوه ضغطة المستخدم
+    audio.unlock()
+    audio.play('click')
     roundRef.current = progress.pickRound()
     answersRef.current = []
     scoreRef.current = 0
@@ -214,6 +221,7 @@ export default function App() {
       setScore(scoreRef.current)
       setScorePop({ key: performance.now(), points })
     }
+    audio.play(ok ? 'correct' : 'wrong')
     setFeedback({ pick, ok, points })
     window.setTimeout(() => {
       setShown(null)
@@ -245,10 +253,44 @@ export default function App() {
     prevStage.current = hud.stage
     if (hud.phase === 'ready' || hud.phase === 'countdown' || hud.stage === 0) return
     const st = STAGES[hud.stage]
+    audio.play('stage')
     setStageToast(`${st.icon} ${st.name}`)
     const id = window.setTimeout(() => setStageToast(''), 2200)
     return () => window.clearTimeout(id)
   }, [hud.stage, hud.phase])
+
+  // ---------- الصوت: العد، والموسيقى مع الجري، والفوز ----------
+  useEffect(() => {
+    if (hud.phase === 'countdown' && hud.countdown > 0) audio.play('tick')
+  }, [hud.phase, hud.countdown])
+  const prevPhase = useRef(hud.phase)
+  useEffect(() => {
+    const p = hud.phase
+    const prev = prevPhase.current
+    if (p === prev) return
+    prevPhase.current = p
+    if (p === 'running') {
+      if (prev === 'countdown') audio.play('go')
+      audio.startMusic(hud.stage)
+    }
+    audio.duckMusic(p === 'question')
+    if (p === 'finish') {
+      audio.stopMusic()
+      audio.play('win')
+    }
+    if (p === 'over' || p === 'complete' || p === 'ready') audio.stopMusic()
+  }, [hud.phase, hud.stage])
+  // الموسيقى بتسرع شوية مع كل مرحلة (startMusic وهي شغالة بتغيّر السرعة بس)
+  useEffect(() => {
+    if (hud.phase === 'running' || hud.phase === 'question') audio.startMusic(hud.stage)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hud.stage])
+  const [muted, setMutedState] = useState(() => audio.isMuted())
+  const toggleMute = useCallback(() => {
+    audio.unlock()
+    audio.setMuted(!audio.isMuted())
+    setMutedState(audio.isMuted())
+  }, [])
 
   // ---------- نهاية الجولة: نحسب الملخص ونسجل النقاط مرة واحدة ----------
   const ended = hud.phase === 'over' || hud.phase === 'complete'
@@ -315,7 +357,11 @@ export default function App() {
   const catching = hud.catchT >= 0
   const wasCatching = useRef(false)
   useEffect(() => {
-    if (catching && !wasCatching.current) setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
+    if (catching && !wasCatching.current) {
+      setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
+      audio.stopMusic()
+      audio.play('caught')
+    }
     wasCatching.current = catching
   }, [catching])
   const lines = CATCH_LINES[lineIdx % CATCH_LINES.length]
@@ -442,6 +488,17 @@ export default function App() {
       {screen === 'mistakes' && summary && <Mistakes s={summary} onBack={() => setScreen('none')} />}
       {screen === 'board' && <Board onBack={() => setScreen('none')} />}
       {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
+
+      {screen === 'none' && (
+        <button
+          className="mute-btn"
+          aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={toggleMute}
+        >
+          {muted ? '🔇' : '🔊'}
+        </button>
+      )}
 
       {shown && (
         <div className="quiz-backdrop">

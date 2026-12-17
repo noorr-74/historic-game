@@ -98,7 +98,10 @@ export interface GameCallbacks {
   onHud(hud: Hud): void
   onQuestion(index: number): void
   onReward(kind: RewardKind): void
+  /** مؤثرات صوتية للأحداث اللي جوه اللعبة نفسها */
+  onSound?(kind: SoundKind): void
 }
+export type SoundKind = 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump'
 
 export const MAGNET_SECONDS = 10
 export const SHIELD_SECONDS = 10
@@ -664,7 +667,13 @@ export class Game {
   }
 
   // سقطة عادية قصيرة تخصم محاولة. إذا نفدت المحاولات يمسك محمد علي بالمدرس (لقطة الإمساك) ثم تنتهي الجولة
+  private takeCoin(): void {
+    this.coinCount += 1
+    this.cb.onSound?.('coin')
+  }
+
   private startStumble(): void {
+    this.cb.onSound?.('hit')
     this.endBump()
     this.catching = this.lives <= 0
     // السقطة العادية: وقوع (0.4 ث) ثم استلقاء قصير ثم قيام والعودة للجري
@@ -1134,6 +1143,7 @@ export class Game {
   private bumpCool = 0
   private startBump(dir: number): void {
     if (this.phase !== 'running' || this.bumpT >= 0 || this.bumpCool > 0) return
+    this.cb.onSound?.('bump')
     this.bumpT = 0
     this.bumpDir = dir
     this.bumpCool = BUMP_COOLDOWN
@@ -1168,10 +1178,12 @@ export class Game {
     this.jumpBuffer = 0
     this.vy = JUMP_VELOCITY
     this.slideT = 0
+    this.cb.onSound?.('jump')
   }
   private slide(): void {
     if (!this.canControl()) return
     this.jumpBuffer = 0
+    if (this.slideT <= 0) this.cb.onSound?.('slide')
     if (this.y > 0.01) this.vy = -16
     this.slideT = SLIDE_SECONDS
   }
@@ -1240,7 +1252,7 @@ export class Game {
         const p = c.mesh.position
         if (!c.taken && Math.abs(p.x - this.x) < 0.9 && Math.abs(p.z - this.finishZ) < 0.9) {
           c.taken = true
-          this.coinCount += 1
+          this.takeCoin()
           this.scene.remove(c.mesh)
         }
       }
@@ -1647,7 +1659,7 @@ export class Game {
         const step = (24 + 90 * c.pullT) * dt
         if (dist <= Math.max(0.45, step)) {
           c.taken = true
-          this.coinCount += 1
+          this.takeCoin()
           this.scene.remove(c.mesh)
           continue
         }
@@ -1812,7 +1824,7 @@ export class Game {
       const p = c.mesh.position
       if (Math.abs(p.x - this.x) < 0.9 && Math.abs(p.z) < 0.9 && this.y < 1.9 && this.y + height > 0.7) {
         c.taken = true
-        this.coinCount += 1
+        this.takeCoin()
         this.scene.remove(c.mesh)
       }
     }
@@ -1843,6 +1855,7 @@ export class Game {
         this.obstacles = this.obstacles.filter((x) => x !== o)
         this.shieldT = 0
         this.invuln = 0.6
+        this.cb.onSound?.('shieldBreak')
         this.emit(true)
         return
       }
