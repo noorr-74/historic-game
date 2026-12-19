@@ -152,8 +152,9 @@ const ease = (k: number): number => {
   const c = clamp01(k)
   return c * c * (3 - 2 * c)
 }
-const JUMP_VELOCITY = 9.5
-const GRAVITY = 28
+// النطة: أقصى ارتفاع حوالي 2.6 (يطلع فوق العربة بسهولة) ومدتها في الهوا 0.72 ثانية زي الأول تقريبًا
+const JUMP_VELOCITY = 14.4
+const GRAVITY = 40
 const SLIDE_SECONDS = 0.7
 // سحبة القفز اللي تيجي وهو لسه في الهوا تتحفظ المدة دي
 const JUMP_BUFFER = 0.18
@@ -183,8 +184,16 @@ interface QuestionIcon {
 }
 
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
-// ارتفاع العائق الذي يجب القفز فوقه (cart/crate). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 0.9, barrier: 1.15, cart: 2.0 }
+// ارتفاع العائق الذي يجب القفز فوقه (cart/crate)، وهو نفسه سطح الوقوف فوقه: مقاس من حرف الرسمة اللي فوق
+// (الصندوق ~1.05، العربية ~1.5). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.55 }
+// العوائق اللي ينفع المستر يقف فوقها لو نزل عليها من فوق (وينط منها تاني كأنها الأرض)
+const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true }
+// سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط
+const LAND_STEP = 0.5
+// سطح الوقوف بيكمل ورا العائق بعد ما يعدّي من تحت المستر (العائق صورة مسطحة والشارع سريع،
+// فمن غير كده الوقوف فوقه بياخد جزء من الثانية ومش بيتلحق)
+const LAND_TAIL: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.8 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
 const sphere = new THREE.SphereGeometry(1, 16, 12)
@@ -482,6 +491,8 @@ export class Game {
   private x = 0
   private y = 0
   private vy = 0
+  /** ارتفاع الأرض تحت المستر دلوقتي: 0 أو سطح صندوق/عربية واقف فوقه */
+  private ground = 0
   private slideT = 0
   private jumpBuffer = 0
   private invuln = 0
@@ -1074,6 +1085,7 @@ export class Game {
     this.lane = 1
     this.x = 0
     this.y = 0
+    this.ground = 0
     this.vy = 0
     this.slideT = 0
     this.jumpBuffer = 0
@@ -1193,7 +1205,7 @@ export class Game {
   }
   private jump(): void {
     if (!this.canControl()) return
-    if (this.y > 0.01) {
+    if (this.y > this.ground + 0.01) {
       this.jumpBuffer = JUMP_BUFFER
       return
     }
@@ -1206,7 +1218,7 @@ export class Game {
     if (!this.canControl()) return
     this.jumpBuffer = 0
     if (this.slideT <= 0) this.cb.onSound?.('slide')
-    if (this.y > 0.01) this.vy = -16
+    if (this.y > this.ground + 0.01) this.vy = -16
     this.slideT = SLIDE_SECONDS
   }
 
@@ -1326,11 +1338,14 @@ export class Game {
     const targetX = LANES[this.lane]
     this.x += (targetX - this.x) * Math.min(1, dt * 14)
     if (this.phase === 'running' || this.phase === 'countdown' || this.phase === 'finish') {
-      if (this.y > 0 || this.vy > 0) {
+      // الأرض تحتنا: سطح أعلى عائق "ينفع الوقوف عليه" المستر فوقه أو نازل عليه من فوق
+      const prevY = this.y
+      this.ground = this.surfaceBelow(prevY, this.vy <= 0)
+      if (this.y > this.ground || this.vy > 0) {
         this.vy -= GRAVITY * dt
         this.y += this.vy * dt
-        if (this.y <= 0) {
-          this.y = 0
+        if (this.y <= this.ground) {
+          this.y = this.ground
           this.vy = 0
           // سحبة لفوق قبل الهبوط بلحظة: ينط تاني أول ما يلمس الأرض (مهمة في الليل لما صفين يجوا ورا بعض)
           if (this.jumpBuffer > 0 && this.phase === 'running') {
@@ -1347,8 +1362,8 @@ export class Game {
     // في لقطة الوصول المستر بيجري لقدام والشارع واقف؛ غير كده مكانه ثابت عند z=0
     this.player.root.position.z = this.phase === 'finish' || this.phase === 'complete' ? this.finishZ : 0
     // ظل المدرس يبقى على الأرض ويصغر كلما ارتفع في القفز
-    const lift = 1 / (1 + this.y * 0.6)
-    this.playerShadow.position.set(this.x, 0.05, this.player.root.position.z + 0.1)
+    const lift = 1 / (1 + (this.y - this.ground) * 0.6)
+    this.playerShadow.position.set(this.x, this.ground + 0.05, this.player.root.position.z + 0.1)
     this.playerShadow.scale.set(1.4 * lift, 1.0 * lift, 1)
     this.playerShadow.visible =
       this.phase === 'running' || this.phase === 'countdown' || this.phase === 'question' ||
@@ -1395,7 +1410,7 @@ export class Game {
     }
     p.body.rotation.x = 0
     p.body.position.y = 0
-    if (this.y > 0.02) {
+    if (this.y > this.ground + 0.02) {
       p.legL.rotation.x = -0.8
       p.legR.rotation.x = 0.5
       p.armL.rotation.x = 0.9
@@ -1432,7 +1447,7 @@ export class Game {
     m.root.rotation.x = 0
 
     const t = this.stumbleT
-    const airborne = this.y > 0.02 && (this.phase === 'running' || this.phase === 'countdown')
+    const airborne = this.y > this.ground + 0.02 && (this.phase === 'running' || this.phase === 'countdown')
     let key: string
     if (this.phase === 'stumble') {
       if (!this.catching) key = t < 0.65 ? 'trip' : 'run'
@@ -1838,6 +1853,21 @@ export class Game {
   }
 
   // ---------- التصادم ----------
+  /** أعلى سطح تحت المستر في حارته مش أعلى من رجليه (y): لو العائق أعلى منه يبقى خبطة مش وقوف */
+  private surfaceBelow(y: number, falling: boolean): number {
+    const reach = y + (falling ? LAND_STEP : 0.001)
+    let top = 0
+    for (const o of this.obstacles) {
+      if (!LANDABLE[o.kind]) continue
+      const p = o.mesh.position
+      const half = o.depth / 2 + 0.3
+      if (Math.abs(p.x - this.x) > 1.0 || p.z < -half || p.z > half + LAND_TAIL[o.kind]) continue
+      const h = OBSTACLE_HEIGHT[o.kind]
+      if (h <= reach && h > top) top = h
+    }
+    return top
+  }
+
   private collide(): void {
     const height = this.slideT > 0 ? SLIDE_HEIGHT : STAND_HEIGHT
     for (const c of this.coinsList) {
@@ -1869,7 +1899,9 @@ export class Game {
       const p = o.mesh.position
       if (Math.abs(p.x - this.x) > 1.0 || Math.abs(p.z) > o.depth / 2 + 0.3) continue
       const hit =
-        o.kind === 'barrier' ? this.slideT <= 0 && this.y < OBSTACLE_HEIGHT.barrier : this.y < OBSTACLE_HEIGHT[o.kind]
+        o.kind === 'barrier'
+          ? this.slideT <= 0 && this.y < OBSTACLE_HEIGHT.barrier
+          : this.y < OBSTACLE_HEIGHT[o.kind] - (LANDABLE[o.kind] && this.y > this.ground ? LAND_STEP : 0)
       if (hit && this.shieldT > 0) {
         // الدرع يمتص اصطدامًا واحدًا ثم يختفي (والعائق يتحطم)
         this.scene.remove(o.mesh)
