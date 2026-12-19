@@ -77,6 +77,7 @@ if (import.meta.env.DEV) {
     muted: () => muted,
     gain: () => (ctx ? master.gain.value : -1),
     stop: () => stopMusic(),
+    bgm: () => ({ paused: bgm.paused, time: bgm.currentTime, muted: bgm.muted, vol: bgm.volume, err: bgm.error?.code ?? null, ready: bgm.readyState }),
     /** أعلى قيمة للإشارة الخارجة دلوقتي (0 = صمت) */
     level: () => {
       if (!analyser) return -1
@@ -219,7 +220,7 @@ export function play(kind: Sfx): void {
 const bgm = new Audio(import.meta.env.BASE_URL + "audio/desert_loop.mp3")
 bgm.loop = true
 bgm.preload = "auto"
-const BGM_VOL = 0.45
+const BGM_VOL = 0.7
 bgm.volume = BGM_VOL
 bgm.muted = muted
 let musicOn = false
@@ -230,7 +231,7 @@ function startBgm(): void {
   void bgm.play().catch(() => { musicOn = false })
 }
 // المتصفح ما بيسمحش بالتشغيل غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل التراك
-for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); startBgm() })
+for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); startBgm() }, { capture: true })
 
 /** التراك شغال طول الوقت؛ دي بتتأكد إنه شغال بس */
 export function startMusic(_stage: number): void {
