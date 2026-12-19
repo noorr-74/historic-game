@@ -1168,12 +1168,15 @@ export class Game {
   private bumpT = -1
   private bumpDir = 0
   private aliBumpFrom = 9
-  private startBump(dir: number): void {
+  /** ترنّح المستر في خبطة الحافة؛ بيتقفل في زعقة محمد علي بعد القيام من وقعة */
+  private bumpStagger = true
+  private startBump(dir: number, stagger = true): void {
     // كل خبطة في الحافة: محمد علي يظهر ويزعق (من غير فترة انتظار بين الخبطات)
     if (this.phase !== 'running') return
     this.cb.onSound?.('bump')
     this.bumpT = 0
     this.bumpDir = dir
+    this.bumpStagger = stagger
     const a = this.ali
     if (this.aliMode === 'bump' || this.aliMode === 'chase') {
       // ظاهر بالفعل: يكمّل من مكانه ويقرّب تاني من غير ما يرجع لورا الكاميرا
@@ -1201,7 +1204,7 @@ export class Game {
   }
   /** نبضة التعثر 0..1..0 خلال أول BUMP_STAGGER ثانية */
   private bumpPulse(): number {
-    return this.bumpT >= 0 && this.bumpT < BUMP_STAGGER ? Math.sin((Math.PI * this.bumpT) / BUMP_STAGGER) : 0
+    return this.bumpStagger && this.bumpT >= 0 && this.bumpT < BUMP_STAGGER ? Math.sin((Math.PI * this.bumpT) / BUMP_STAGGER) : 0
   }
   private jump(): void {
     if (!this.canControl()) return
@@ -1311,6 +1314,10 @@ export class Game {
           this.phase = 'running'
           this.invuln = INVULN_SECONDS
           this.speedFactor = 0.5
+          // لسه معاه محاولات: محمد علي يطلع وراه ويزعق والكلام يظهر، زي خبطة الحافة بالظبط
+          // (من غير ترنّح الحافة، المستر لسه قايم من الوقعة)
+          // محمد علي ورا المستر بس مزاح ناحية نص الطريق عشان ما يغطّيش عليه
+          this.startBump(this.lane === 0 ? -1 : 1, false)
         }
       }
     }
