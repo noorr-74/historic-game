@@ -45,3 +45,11 @@ button:disabled { opacity: 0.55; cursor: default; }
   .t-table { font-size: 14px; }
   .t-table th:nth-child(5), .t-table td:nth-child(5) { display: none; }
 }
+
+.t-search { width: 100%; margin-bottom: 10px; padding: 9px 12px; border-radius: 10px; border: 2px solid #d9c9a3; background: #fff; font-size: 16px; }
+.t-search:focus { outline: none; border-color: #c9a227; }
+.t-scroll { max-height: 60vh; overflow: auto; }
+.t-all th { position: sticky; top: 0; background: #fffaf0; }
+@media (max-width: 520px) {
+  .t-all th:nth-child(5), .t-all td:nth-child(5), .t-all th:nth-child(6), .t-all td:nth-child(6) { display: none; }
+}

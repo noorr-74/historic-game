@@ -19,6 +19,16 @@ interface TopRow {
   score: number
   at: string
 }
+interface StudentRow {
+  name: string
+  phone: string
+  grade: string
+  joined: string
+  rounds: number
+  last: string | null
+  best_ever: number
+  week_best: number
+}
 interface Report {
   week_start: string
   current_week: string
@@ -26,6 +36,7 @@ interface Report {
   players: Record<string, number>
   students_total: number
   top: TopRow[]
+  students: StudentRow[]
 }
 
 class WrongPassword extends Error {}
@@ -81,11 +92,32 @@ async function downloadExcel(r: Report): Promise<void> {
     { value: t.score },
     { value: fmtTime(t.at) },
   ])
-  await writeXlsxFile([head, ...rows], {
-    sheet: 'أعلى 3',
-    rightToLeft: true,
-    columns: [{ width: 16 }, { width: 8 }, { width: 20 }, { width: 16 }, { width: 10 }, { width: 22 }],
-  }).toFile(`الأوائل ${r.week_start}.xlsx`)
+  const bold = (value: string) => ({ value, fontWeight: 'bold' as const })
+  const allHead = ['الاسم', 'رقم الموبايل', 'السنة', 'أعلى نقاط الأسبوع ده', 'أعلى نقاط من الأول', 'عدد الجولات', 'آخر لعب', 'اتسجل'].map(bold)
+  const allRows = r.students.map((st) => [
+    { value: st.name },
+    { value: st.phone },
+    { value: gradeName(st.grade) },
+    { value: st.week_best },
+    { value: st.best_ever },
+    { value: st.rounds },
+    { value: st.last ? fmtTime(st.last) : '' },
+    { value: fmtTime(st.joined) },
+  ])
+  await writeXlsxFile([
+    {
+      data: [head, ...rows],
+      sheet: 'أعلى 3',
+      rightToLeft: true,
+      columns: [{ width: 16 }, { width: 8 }, { width: 20 }, { width: 16 }, { width: 10 }, { width: 22 }],
+    },
+    {
+      data: [allHead, ...allRows],
+      sheet: 'كل الطلبة',
+      rightToLeft: true,
+      columns: [{ width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 22 }, { width: 22 }],
+    },
+  ]).toFile(`الطلبة ${r.week_start}.xlsx`)
 }
 
 function Panel() {
@@ -95,6 +127,7 @@ function Panel() {
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [search, setSearch] = useState('')
 
   const load = useCallback(async (password: string, w: string | null) => {
     setBusy(true)
@@ -189,7 +222,7 @@ function Panel() {
         const rows = report.top.filter((t) => t.grade === g)
         return (
           <div key={g} className="t-card">
-            <h2>أعلى 3: {gradeName(g)}</h2>
+            <h2>🏆 أعلى 3 الأسبوع ده: {gradeName(g)}</h2>
             {rows.length === 0 ? (
               <p className="t-empty">لسه محدش لعب الأسبوع ده.</p>
             ) : (
@@ -224,11 +257,71 @@ function Panel() {
         )
       })}
 
+      <AllStudents rows={report.students} search={search} onSearch={setSearch} />
+
       {error && <p className="t-error">{error}</p>}
       <button className="t-excel" disabled={busy || report.top.length === 0} onClick={() => void downloadExcel(report)}>
         ⬇ تنزيل Excel
       </button>
-      <p className="t-note">عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة.</p>
+      <p className="t-note">
+        عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة. كل طالب متسجل مرة واحدة برقم
+        موبايله. ملف Excel فيه صفحتين: أعلى 3، وكل الطلبة.
+      </p>
+    </div>
+  )
+}
+
+// كل الطلبة اللي دخلوا اللعبة: كل رقم موبايل مرة واحدة، الأحدث لعبًا الأول
+function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void }) {
+  const q = props.search.trim()
+  const digits = q.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660)).replace(/\D/g, '')
+  const rows = q
+    ? props.rows.filter((r) => r.name.includes(q) || (digits.length >= 3 && r.phone.includes(digits)))
+    : props.rows
+  return (
+    <div className="t-card">
+      <h2>كل الطلبة ({num(props.rows.length)})</h2>
+      <input
+        className="t-search"
+        type="search"
+        placeholder="دوّر بالاسم أو رقم الموبايل"
+        value={props.search}
+        onChange={(e) => props.onSearch(e.target.value)}
+      />
+      {rows.length === 0 ? (
+        <p className="t-empty">{q ? 'مفيش طالب بالاسم أو الرقم ده.' : 'لسه محدش اتسجل.'}</p>
+      ) : (
+        <div className="t-scroll">
+          <table className="t-table t-all">
+            <thead>
+              <tr>
+                <th>الاسم</th>
+                <th>الموبايل</th>
+                <th>الأسبوع ده</th>
+                <th>أعلى نقاط</th>
+                <th>الجولات</th>
+                <th>آخر لعب</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.phone}>
+                  <td>{r.name}</td>
+                  <td dir="ltr">
+                    <a href={`tel:${r.phone}`}>{r.phone}</a>
+                  </td>
+                  <td className="t-score">{r.week_best ? num(r.week_best) : '-'}</td>
+                  <td>{num(r.best_ever)}</td>
+                  <td>{num(r.rounds)}</td>
+                  <td dir="ltr" className="t-time">
+                    {r.last ? fmtTime(r.last) : 'ما لعبش لسه'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   )
 }

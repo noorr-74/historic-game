@@ -301,7 +301,7 @@ begin
 end $$;
 
 -- ---------- لوحة المستر ----------
--- أعلى 3 لكل سنة في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي) بالاسم والموبايل
+-- أعلى 3 لكل سنة في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي) بالاسم والموبايل، وكل الطلبة اللي دخلوا اللعبة
 create or replace function hg_teacher_report(p_password text, p_week date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare h text; wk date;
@@ -319,6 +319,18 @@ begin
     'players', (select coalesce(jsonb_object_agg(grade, n), '{}') from (
         select grade, count(*) n from weekly_best where week_start = wk group by grade) p),
     'students_total', (select count(*) from students),
+    -- كل الطلبة اللي دخلوا اللعبة (كل رقم موبايل مرة واحدة)، الأحدث لعبًا الأول
+    'students', (select coalesce(jsonb_agg(jsonb_build_object(
+          'name', st.name, 'phone', st.phone, 'grade', st.grade, 'joined', st.created_at,
+          'rounds', coalesce(r.n, 0), 'last', r.last, 'best_ever', coalesce(r.best, 0),
+          'week_best', coalesce(wb.score, 0))
+          order by r.last desc nulls last, st.created_at desc), '[]')
+      from students st
+      left join (
+        select student_id, count(*) filter (where finished_at is not null) n, max(started_at) last, max(score) best
+        from rounds group by student_id
+      ) r on r.student_id = st.id
+      left join weekly_best wb on wb.student_id = st.id and wb.week_start = wk),
     'top', (select coalesce(jsonb_agg(jsonb_build_object(
           'grade', t.grade, 'rank', t.rn, 'name', t.name, 'phone', t.phone, 'score', t.score, 'at', t.achieved_at)
           order by t.grade, t.rn), '[]')
