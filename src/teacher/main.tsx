@@ -78,23 +78,16 @@ const fmtTime = (ts: string): string =>
 const num = (n: number): string => n.toLocaleString('en-US')
 const MEDALS = ['🥇', '🥈', '🥉']
 
+// ملف Excel: صفحة واحدة فيها كل الطلبة (مش أعلى 3 بس)، مرتبين بنقاط الأسبوع ده من الأعلى
 async function downloadExcel(r: Report): Promise<void> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser')
-  const head = ['السنة', 'المركز', 'الاسم', 'رقم الموبايل', 'النقاط', 'وقت الجولة'].map((value) => ({
-    value,
-    fontWeight: 'bold' as const,
-  }))
-  const rows = r.top.map((t) => [
-    { value: gradeName(t.grade) },
-    { value: t.rank },
-    { value: t.name },
-    { value: t.phone },
-    { value: t.score },
-    { value: fmtTime(t.at) },
-  ])
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const })
-  const allHead = ['الاسم', 'رقم الموبايل', 'السنة', 'أعلى نقاط الأسبوع ده', 'أعلى نقاط من الأول', 'عدد الجولات', 'آخر لعب', 'اتسجل'].map(bold)
-  const allRows = r.students.map((st) => [
+  const head = ['#', 'الاسم', 'رقم الموبايل', 'السنة', 'أعلى نقاط الأسبوع ده', 'أعلى نقاط من الأول', 'عدد الجولات', 'آخر لعب', 'اتسجل'].map(bold)
+  const sorted = [...r.students].sort(
+    (a, b) => (b.week_best ?? 0) - (a.week_best ?? 0) || (b.best_ever ?? 0) - (a.best_ever ?? 0),
+  )
+  const rows = sorted.map((st, i) => [
+    { value: i + 1 },
     { value: st.name },
     { value: st.phone },
     { value: gradeName(st.grade) },
@@ -107,15 +100,9 @@ async function downloadExcel(r: Report): Promise<void> {
   await writeXlsxFile([
     {
       data: [head, ...rows],
-      sheet: 'أعلى 3',
-      rightToLeft: true,
-      columns: [{ width: 16 }, { width: 8 }, { width: 20 }, { width: 16 }, { width: 10 }, { width: 22 }],
-    },
-    {
-      data: [allHead, ...allRows],
       sheet: 'كل الطلبة',
       rightToLeft: true,
-      columns: [{ width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 22 }, { width: 22 }],
+      columns: [{ width: 6 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 22 }, { width: 22 }],
     },
   ]).toFile(`الطلبة ${r.week_start}.xlsx`)
 }
@@ -260,12 +247,12 @@ function Panel() {
       <AllStudents rows={report.students} search={search} onSearch={setSearch} />
 
       {error && <p className="t-error">{error}</p>}
-      <button className="t-excel" disabled={busy || report.top.length === 0} onClick={() => void downloadExcel(report)}>
+      <button className="t-excel" disabled={busy || report.students.length === 0} onClick={() => void downloadExcel(report)}>
         ⬇ تنزيل Excel
       </button>
       <p className="t-note">
         عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة. كل طالب متسجل مرة واحدة برقم
-        موبايله. ملف Excel فيه صفحتين: أعلى 3، وكل الطلبة.
+        موبايله. ملف Excel فيه كل الطلبة، مرتبين بنقاط الأسبوع ده.
       </p>
     </div>
   )
