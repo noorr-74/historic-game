@@ -152,9 +152,10 @@ const ease = (k: number): number => {
   const c = clamp01(k)
   return c * c * (3 - 2 * c)
 }
-// النطة: أقصى ارتفاع حوالي 2.6 (يطلع فوق العربة بسهولة) ومدتها في الهوا 0.72 ثانية زي الأول تقريبًا
-const JUMP_VELOCITY = 14.4
-const GRAVITY = 40
+// النطة من الأرض: أقصى ارتفاع ~1.6، تعدّي الصندوق والمظلة بس مش العربية (1.85).
+// العربية تتعدّى بس بنطة من فوق صندوق (السطح 1.0 + 1.6)
+const JUMP_VELOCITY = 9.5
+const GRAVITY = 28
 const SLIDE_SECONDS = 0.7
 // سحبة القفز اللي تيجي وهو لسه في الهوا تتحفظ المدة دي
 const JUMP_BUFFER = 0.18
@@ -185,12 +186,13 @@ interface QuestionIcon {
 
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
 // ارتفاع العائق الذي يجب القفز فوقه (cart/crate)، وهو نفسه سطح الوقوف فوقه: مقاس من حرف الرسمة اللي فوق
-// (الصندوق ~1.05، العربية ~1.5). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.55 }
+// (الصندوق ~1.05، العربية ~1.83 بعد تكبيرها). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.85 }
 // العوائق اللي ينفع المستر يقف فوقها لو نزل عليها من فوق (وينط منها تاني كأنها الأرض)
 const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true }
-// سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط
-const LAND_STEP = 0.5
+// سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط.
+// في العربية صغيرة عشان نطة الأرض (1.6) ما توصلش لسطحها (1.85)
+const LAND_STEP: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.2 }
 // سطح الوقوف بيكمل ورا العائق بعد ما يعدّي من تحت المستر (العائق صورة مسطحة والشارع سريع،
 // فمن غير كده الوقوف فوقه بياخد جزء من الثانية ومش بيتلحق)
 const LAND_TAIL: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.8 }
@@ -359,7 +361,7 @@ function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   } else if (kind === 'cart') {
     // عربة المرجع الجديدة بظلها المرسوم تحتها (نسبة الصورة 1.5:1)
     g.add(buildShadow(3.3, 1.5, 0.04, 0.85))
-    g.add(sprite('world/cart-new.webp', 2.7, 0.06, 1.8, true))
+    g.add(sprite('world/cart-new.webp', 3.0, 0.06, 2.0, true))
   } else {
     // المظلة بقوائمها: ارتفاعها يترك فتحة انزلاق حوالي 0.9 تحتها
     g.add(buildShadow(2.6, 1.0))
@@ -1862,7 +1864,6 @@ export class Game {
   // ---------- التصادم ----------
   /** أعلى سطح تحت المستر في حارته مش أعلى من رجليه (y): لو العائق أعلى منه يبقى خبطة مش وقوف */
   private surfaceBelow(y: number, falling: boolean): number {
-    const reach = y + (falling ? LAND_STEP : 0.001)
     let top = 0
     for (const o of this.obstacles) {
       if (!LANDABLE[o.kind]) continue
@@ -1870,7 +1871,7 @@ export class Game {
       const half = o.depth / 2 + 0.3
       if (Math.abs(p.x - this.x) > 1.0 || p.z < -half || p.z > half + LAND_TAIL[o.kind]) continue
       const h = OBSTACLE_HEIGHT[o.kind]
-      if (h <= reach && h > top) top = h
+      if (h <= y + (falling ? LAND_STEP[o.kind] : 0.001) && h > top) top = h
     }
     return top
   }
@@ -1908,7 +1909,7 @@ export class Game {
       const hit =
         o.kind === 'barrier'
           ? this.slideT <= 0 && this.y < OBSTACLE_HEIGHT.barrier
-          : this.y < OBSTACLE_HEIGHT[o.kind] - (LANDABLE[o.kind] && this.y > this.ground ? LAND_STEP : 0)
+          : this.y < OBSTACLE_HEIGHT[o.kind] - (LANDABLE[o.kind] && this.y > this.ground ? LAND_STEP[o.kind] : 0)
       if (hit && this.shieldT > 0) {
         // الدرع يمتص اصطدامًا واحدًا ثم يختفي (والعائق يتحطم)
         this.scene.remove(o.mesh)
