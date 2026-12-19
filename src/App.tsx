@@ -46,6 +46,9 @@ const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/ro
 
 // كل الأرقام في اللعبة بالإنجليزي (طلب المستخدم 17 ديسمبر)
 const num = (n: number): string => n.toLocaleString('en-US')
+// لوجو «المهيب» بالطربوش (أمر 017-ب من شات): فوق الشخصيات في البداية وفي صفحة الترتيب
+const LOGO_URL = `${import.meta.env.BASE_URL}assets/logo-almohib.webp`
+
 /** "سؤال واحد / سؤالين / 3 أسئلة / 11 سؤال" */
 function questionsWord(n: number): string {
   if (n === 1) return 'سؤال واحد'
@@ -595,6 +598,7 @@ export default function App() {
 
       {hud.phase === 'ready' && screen === 'none' && (
         <div className="overlay ready">
+          <img className="logo-top" src={LOGO_URL} alt="المهيب" draggable={false} />
           <h1 className="game-title">العب مع المهيب</h1>
           <p className="unit-line">
             {UNIT.grade} • {UNIT.name}: {UNIT.title}
@@ -868,6 +872,7 @@ function Board(props: { onBack(): void }) {
       </div>
       <div className="board-sub">{UNIT.grade} • أعلى نقاط في جولة واحدة</div>
       <div className="page-body">
+        <img className="board-logo" src={LOGO_URL} alt="المهيب" draggable={false} />
         {!data ? (
           <div className="empty">{failed ? 'النت فاصل.. ارجع وجرّب تاني' : 'جاري التحميل…'}</div>
         ) : list.length === 0 ? (

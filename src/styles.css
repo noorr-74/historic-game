@@ -93,8 +93,8 @@ body {
 .overlay p { margin: 0 0 8px; font-size: 18px; opacity: 0.9; }
 .overlay .unit-line {
   font-family: "Gulzar", "Segoe UI", Tahoma, sans-serif; font-weight: 400;
-  font-size: 20px; margin: 0 0 4px; line-height: 2; color: #fff;
-  -webkit-text-stroke: 0.9px #fff; paint-order: stroke fill; word-spacing: 0.3em;
+  font-size: clamp(15px, 5vw, 20px); margin: 0 0 4px; line-height: 2; color: #fff; white-space: nowrap;
+  -webkit-text-stroke: 0.9px #fff; paint-order: stroke fill; word-spacing: 0.25em;
   text-shadow: 0 2px 0 #1d4f57, 0 0 10px #000a;
 }
 .overlay .best-line { font-size: 15px; margin: 0; color: #ffe27a; font-weight: 800; }
@@ -406,3 +406,13 @@ body {
 .overlay.icon-modal .icon-grid { grid-template-columns: repeat(4, 1fr); gap: 12px; }
 /* التسجيل أول مرة: الفورم أطول، فنغمّق الخلفية عشان الكلام يبان فوق الصورة */
 .overlay.ready:has(.icon-grid) { background: linear-gradient(to bottom, #0000 0%, #000a 25%, #000d 100%); }
+
+/* لوجو «المهيب»: فوق في شاشة البداية فوق الشخصيات، ومن غير ما ياخد لمس */
+.overlay.ready .logo-top {
+  position: absolute; top: max(14px, 3.5dvh); left: 50%; transform: translateX(-50%);
+  width: min(74%, 330px); pointer-events: none;
+  filter: drop-shadow(0 4px 10px #0006); animation: logo-in 0.5s ease-out both;
+}
+@keyframes logo-in { from { opacity: 0; transform: translateX(-50%) scale(0.85); } }
+/* في صفحة الترتيب: صغير فوق مرتبة الشرف */
+.board-logo { display: block; width: min(46%, 190px); margin: 2px auto 6px; pointer-events: none; }
