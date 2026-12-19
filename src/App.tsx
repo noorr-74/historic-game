@@ -280,9 +280,15 @@ export default function App() {
         audio.startMusic(hud.stage, 0.45)
       } else audio.startMusic(hud.stage)
     }
-    audio.duckMusic(p === 'question')
-    if (p === 'finish') audio.play('win')
-    if (p === 'ready') audio.menuMusic()
+    // مستوى الموسيقى لكل لحظة (الإمساك والألعاب النارية ليهم effects تحت)
+    if (p === 'question') audio.musicLevel(0.35)
+    else if (p === 'running') audio.musicLevel(1, prev === 'stumble' ? 0.6 : 0.15)
+    else if (p === 'finish') audio.musicLevel(0.35, 0.3)
+    else if (p === 'over' || p === 'complete') audio.musicLevel(0.35, 1.0)
+    else if (p === 'ready') {
+      audio.musicLevel(1)
+      audio.menuMusic()
+    }
   }, [hud.phase, hud.stage])
   // الموسيقى بتسرع شوية مع كل مرحلة (startMusic وهي شغالة بتغيّر السرعة بس)
   useEffect(() => {
@@ -305,7 +311,7 @@ export default function App() {
     gameRef.current?.setPaused(true)
     setPaused(true)
     setResumeIn(0)
-    audio.duckMusic(true)
+    audio.musicLevel(0.15)
     audio.play('click')
   }, [])
   const resume = useCallback(() => {
@@ -315,7 +321,7 @@ export default function App() {
   const restartFromPause = useCallback(() => {
     setPaused(false)
     setResumeIn(0)
-    audio.duckMusic(false)
+    audio.musicLevel(1)
     startRound()
   }, [startRound])
   useEffect(() => {
@@ -326,7 +332,7 @@ export default function App() {
       setResumeIn(0)
       setPaused(false)
       gameRef.current?.setPaused(false)
-      audio.duckMusic(false)
+      audio.musicLevel(1)
       audio.play('go')
     }, 1000)
     return () => window.clearTimeout(id)
@@ -416,7 +422,8 @@ export default function App() {
   useEffect(() => {
     if (catching && !wasCatching.current) {
       setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
-      audio.duckMusic(true)
+      // الموسيقى تسكت خالص، و"الواه" لوحدها؛ بترجع بالتدريج لما يرجع يجري
+      audio.musicLevel(0, 0.08)
       audio.play('caught')
     }
     wasCatching.current = catching
@@ -437,6 +444,13 @@ export default function App() {
   const winScene = finishing && hud.finishT >= FINISH_CARDS_AT
   const winT = hud.finishT - FINISH_CARDS_AT
   const fireworksOn = (finishing && hud.finishT >= FIREWORKS_AT) || (hud.phase === 'complete' && !!summary?.won)
+  // مع أول ألعاب نارية: الموسيقى تسكت ونغمة الفوز لوحدها (وبعدين ترجع واطية مع كارت النتيجة)
+  const fireworksStart = finishing && hud.finishT >= FIREWORKS_AT
+  useEffect(() => {
+    if (!fireworksStart) return
+    audio.musicLevel(0, 0.1)
+    audio.play('win')
+  }, [fireworksStart])
 
   // الـHUD يختفي في لقطة الوصول كلها
   const playing = hud.phase !== 'ready' && hud.phase !== 'over' && hud.phase !== 'complete' && !finishing

@@ -60,7 +60,7 @@ export function unlock(): void {
     sfxBus.gain.value = SFX_VOL
     sfxBus.connect(master)
     musicBus = ctx.createGain()
-    musicBus.gain.value = MUSIC_VOL
+    musicBus.gain.value = MUSIC_VOL * musicTarget
     musicBus.connect(master)
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
     const d = noiseBuf.getChannelData(0)
@@ -79,6 +79,7 @@ if (import.meta.env.DEV) {
     music: () => musicOn,
     muted: () => muted,
     gain: () => (ctx ? master.gain.value : -1),
+    musicGain: () => (ctx ? +(musicBus.gain.value / MUSIC_VOL).toFixed(2) : -1),
     stop: () => stopMusic(),
     bgm: () => ({ wanted, playing: current?.track ?? null, loaded: Object.keys(bufs) }),
     /** أعلى قيمة للإشارة الخارجة دلوقتي (0 = صمت) */
@@ -222,8 +223,9 @@ export function play(kind: Sfx): void {
       break
     case 'bump':
       tone(o, t, 220, 0.18, { type: 'triangle', vol: 0.35, to: 130 })
-      // محمد علي بيزعق وراه
+      // محمد علي بيزعق وراه، والموسيقى بتوطى ثانية عشان الزعقة تبان
       shout(o, t + 0.08)
+      dipMusic(t, 1.0)
       break
     case 'question':
       if (sample('pop', o, t, 1)) break
@@ -255,12 +257,10 @@ export function play(kind: Sfx): void {
       // نغمة نصر بمقام حجاز + طلقات ألعاب نارية
       ;[294, 370, 440, 587, 740, 880].forEach((f, i) => tone(o, t + i * 0.11, f, 0.45, { type: 'triangle', vol: 0.32 }))
       tone(o, t + 0.7, 587, 1.4, { type: 'triangle', vol: 0.3 })
-      for (let i = 0; i < 6; i++) noise(o, t + 1.2 + i * 0.45 + Math.random() * 0.2, 0.4, { vol: 0.3, freq: 600, type: 'lowpass' })
+      for (let i = 0; i < 6; i++) noise(o, t + 0.3 + i * 0.45 + Math.random() * 0.2, 0.4, { vol: 0.3, freq: 600, type: 'lowpass' })
       break
     case 'caught':
-      // "واه واه واه" محبطة
-      ;[392, 370, 349].forEach((f, i) => tone(o, t + i * 0.32, f, 0.3, { type: 'sawtooth', vol: 0.1 }))
-      tone(o, t + 0.96, 330, 0.8, { type: 'sawtooth', vol: 0.1, to: 300 })
+      sadTrombone(o, nextBeat(t))
       break
     case 'click':
       tone(o, t, 1000, 0.05, { type: 'triangle', vol: 0.2 })
@@ -281,7 +281,7 @@ const bufs: Partial<Record<Track, AudioBuffer>> = {}
 const loading: Partial<Record<Track, boolean>> = {}
 let wanted: Track | null = null
 let wantedDelay = 0
-let current: { track: Track; src: AudioBufferSourceNode; out: GainNode } | null = null
+let current: { track: Track; src: AudioBufferSourceNode; out: GainNode; startAt: number } | null = null
 let musicOn = false
 
 function loadMusic(): void {
@@ -325,9 +325,10 @@ function applyMusic(): void {
   src.loopEnd = Math.min(b.duration, LOOP_OFFSET + TRACKS[wanted].len)
   const out = ctx.createGain()
   src.connect(out).connect(musicBus)
-  src.start(ctx.currentTime + 0.02 + wantedDelay, LOOP_OFFSET)
+  const startAt = ctx.currentTime + 0.02 + wantedDelay
+  src.start(startAt, LOOP_OFFSET)
   wantedDelay = 0
-  current = { track: wanted, src, out }
+  current = { track: wanted, src, out, startAt }
   musicOn = true
 }
 function want(t: Track | null, delay = 0): void {
@@ -336,6 +337,12 @@ function want(t: Track | null, delay = 0): void {
   wantedDelay = delay
   applyMusic()
 }
+// الطالب خرج من الصفحة (رسالة، تطبيق تاني): كل الأصوات بتقف، وبترجع لما يرجع
+document.addEventListener("visibilitychange", () => {
+  if (!ctx) return
+  if (document.hidden) void ctx.suspend()
+  else void ctx.resume()
+})
 // المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى المطلوبة
 for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); applyMusic() }, { capture: true })
 
@@ -354,6 +361,81 @@ export function stopMusic(): void {
 
 /** يوطّي الموسيقى (وقت السؤال، والإيقاف، ولقطة الإمساك) */
 export function duckMusic(on: boolean): void {
+  musicLevel(on ? 0.35 : 1)
+}
+
+// ---------- مستوى الموسيقى (اتفقنا عليه 19 ديسمبر) ----------
+// 1 = عالية (البداية والجري)، 0.35 = واطية (السؤال، والوصول للقلعة، وكارت النتيجة)، 0.15 = الإيقاف، 0 = ساكتة (الإمساك والألعاب النارية)
+let musicTarget = 1
+function holdGain(g: AudioParam, now: number): void {
+  const p = g as AudioParam & { cancelAndHoldAtTime?: (t: number) => void }
+  if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(now)
+  else {
+    const v = g.value
+    g.cancelScheduledValues(now)
+    g.setValueAtTime(v, now)
+  }
+}
+/** fade = سرعة الانتقال بالثواني (تقريبًا تلت المدة اللي بيوصل فيها) */
+export function musicLevel(level: number, fade = 0.15): void {
+  musicTarget = level
   if (!ctx) return
-  musicBus.gain.setTargetAtTime(on ? MUSIC_VOL * 0.35 : MUSIC_VOL, ctx.currentTime, 0.15)
+  const now = ctx.currentTime
+  holdGain(musicBus.gain, now)
+  musicBus.gain.setTargetAtTime(MUSIC_VOL * level, now, fade)
+}
+/** توطية لحظية (ثانية) عشان صوت يبان، وبعدها ترجع لمستواها */
+function dipMusic(t: number, seconds: number): void {
+  if (musicTarget <= 0.4) return
+  holdGain(musicBus.gain, t)
+  musicBus.gain.setTargetAtTime(MUSIC_VOL * 0.4, t, 0.05)
+  musicBus.gain.setTargetAtTime(MUSIC_VOL * musicTarget, t + seconds, 0.25)
+}
+/** الضربة الجاية في التراك (120 ضربة في الدقيقة واللفة بتبدأ على أول مازورة) */
+const BEAT = 0.5
+function nextBeat(now: number): number {
+  if (!current) return now
+  if (now <= current.startAt) return current.startAt
+  return current.startAt + Math.ceil((now + 0.03 - current.startAt) / BEAT) * BEAT
+}
+
+/** "واه واه واه وااااه" زي ترومبون حزين: على ضربات التراك، ونازلة لحد صول دييز (النغمة الأقوى في التراك) */
+function sadTrombone(out: AudioNode, t: number): void {
+  const c = ctx!
+  const notes: Array<[number, number]> = [[246.94, 1], [233.08, 1], [220.0, 1], [207.65, 2.6]]
+  let at = t
+  for (const [f, beats] of notes) {
+    const dur = beats * BEAT
+    const long = beats > 1
+    const o = c.createOscillator()
+    o.type = "sawtooth"
+    o.frequency.setValueAtTime(f * 1.02, at)
+    o.frequency.exponentialRampToValueAtTime(f, at + 0.06)
+    // اهتزاز في النغمة الأخيرة
+    if (long) {
+      const lfo = c.createOscillator()
+      lfo.frequency.value = 5.5
+      const amt = c.createGain()
+      amt.gain.setValueAtTime(0, at)
+      amt.gain.linearRampToValueAtTime(f * 0.025, at + 0.5)
+      lfo.connect(amt).connect(o.frequency)
+      lfo.start(at)
+      lfo.stop(at + dur)
+    }
+    const lp = c.createBiquadFilter()
+    lp.type = "lowpass"
+    lp.frequency.setValueAtTime(1600, at)
+    lp.frequency.exponentialRampToValueAtTime(long ? 500 : 900, at + dur)
+    lp.Q.value = 2
+    const g = c.createGain()
+    const len = long ? dur : dur * 0.85
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.exponentialRampToValueAtTime(0.32, at + 0.04)
+    g.gain.setValueAtTime(0.32, at + len * 0.6)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len)
+    o.connect(lp).connect(g).connect(out)
+    o.start(at)
+    o.stop(at + len + 0.05)
+    at += dur
+  }
 }
