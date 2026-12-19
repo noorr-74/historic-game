@@ -66,6 +66,7 @@ export function unlock(): void {
     const d = noiseBuf.getChannelData(0)
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
     loadShout()
+    loadSamples()
     loadMusic()
   }
   if (ctx.state === 'suspended') void ctx.resume()
@@ -161,6 +162,31 @@ function shout(out: AudioNode, t: number): void {
   s.start(t)
 }
 
+// مؤثرات مسجلة جابها المستخدم (design/audio): "بوب" لما يخبط في أيقونة السؤال، و"هيت" لما يخبط في عائق ويقع.
+// اتشال منهم السكوت اللي في الأول عشان يطلعوا على طول. لو لسه ما اتحمّلوش، بيشتغل الصوت المتولّد مكانهم.
+const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav" } as const
+const samples: Partial<Record<keyof typeof SAMPLE_FILES, AudioBuffer>> = {}
+function loadSamples(): void {
+  for (const [k, file] of Object.entries(SAMPLE_FILES) as [keyof typeof SAMPLE_FILES, string][]) {
+    fetch(import.meta.env.BASE_URL + file)
+      .then((r) => r.arrayBuffer())
+      .then((ab) => ctx!.decodeAudioData(ab))
+      .then((b) => { samples[k] = b })
+      .catch(() => { /* يفضل الصوت المتولّد */ })
+  }
+}
+function sample(k: keyof typeof SAMPLE_FILES, out: AudioNode, t: number, vol = 1): boolean {
+  const b = samples[k]
+  if (!b) return false
+  const s = ctx!.createBufferSource()
+  s.buffer = b
+  const g = ctx!.createGain()
+  g.gain.value = vol
+  s.connect(g).connect(out)
+  s.start(t)
+  return true
+}
+
 let lastCoin = 0
 
 export function play(kind: Sfx): void {
@@ -186,6 +212,7 @@ export function play(kind: Sfx): void {
       for (let i = 0; i < 9; i++) noise(o, t + Math.random() * 0.38, 0.04, { vol: 0.35 + Math.random() * 0.3, freq: 600 + Math.random() * 1800, q: 3 })
       break
     case 'hit':
+      if (sample('hit', o, t, 1.1)) break
       tone(o, t, 140, 0.35, { vol: 0.9, to: 45 })
       noise(o, t, 0.18, { vol: 0.5, freq: 400, type: 'lowpass' })
       break
@@ -199,6 +226,7 @@ export function play(kind: Sfx): void {
       shout(o, t + 0.08)
       break
     case 'question':
+      if (sample('pop', o, t, 1)) break
       tone(o, t, 784, 0.18, { type: 'triangle', vol: 0.35 })
       tone(o, t + 0.1, 1175, 0.3, { type: 'triangle', vol: 0.35 })
       break
