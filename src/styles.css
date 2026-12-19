@@ -85,7 +85,7 @@ body {
 .overlay h1 { margin: 0; font-size: 34px; }
 .overlay h1.game-title {
   font-family: "Gulzar", "Segoe UI", Tahoma, sans-serif; font-weight: 400;
-  font-size: 48px; line-height: 1.9; margin: -10px 0 -4px;
+  font-size: 48px; line-height: 1.9; margin: 0 0 -18px;
   /* Gulzar وزن واحد بس، فبنتخّنه بحد أبيض حوالين الحروف، ونقرّب الكلمات من بعض */
   -webkit-text-stroke: 2.2px #fff; paint-order: stroke fill; word-spacing: -0.1em; color: #fff;
   text-shadow: 0 3px 0 #1d4f57, 0 0 14px #0009;
@@ -94,7 +94,7 @@ body {
 .overlay .unit-line {
   font-family: "Gulzar", "Segoe UI", Tahoma, sans-serif; font-weight: 400;
   font-size: 20px; margin: 0 0 4px; line-height: 2; color: #fff;
-  -webkit-text-stroke: 0.9px #fff; paint-order: stroke fill; word-spacing: -0.06em;
+  -webkit-text-stroke: 0.9px #fff; paint-order: stroke fill; word-spacing: 0.3em;
   text-shadow: 0 2px 0 #1d4f57, 0 0 10px #000a;
 }
 .overlay .best-line { font-size: 15px; margin: 0; color: #ffe27a; font-weight: 800; }
