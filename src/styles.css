@@ -1,3 +1,9 @@
+/* خط العناوين: Lalezar (SIL OFL، الرخصة في public/assets/fonts/Lalezar-OFL.txt)، حروف عربي بس */
+@font-face {
+  font-family: "Lalezar";
+  src: url("/assets/fonts/lalezar-ar.woff2") format("woff2");
+  font-display: swap;
+}
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; background: #1b1511; }
 body {
@@ -76,6 +82,11 @@ body {
   background: linear-gradient(to bottom, #0000 35%, #000c 100%);
 }
 .overlay h1 { margin: 0; font-size: 34px; }
+.overlay h1.game-title {
+  font-family: "Lalezar", "Segoe UI", Tahoma, sans-serif; font-weight: 400;
+  font-size: 44px; line-height: 1.15; color: #fff;
+  text-shadow: 0 3px 0 #1d4f57, 0 0 14px #0009;
+}
 .overlay p { margin: 0 0 8px; font-size: 18px; opacity: 0.9; }
 .overlay .unit-line { font-size: 15px; margin: 0; line-height: 1.6; }
 .overlay .best-line { font-size: 15px; margin: 0; color: #ffe27a; font-weight: 800; }

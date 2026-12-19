@@ -595,7 +595,7 @@ export default function App() {
 
       {hud.phase === 'ready' && screen === 'none' && (
         <div className="overlay ready">
-          <h1>لعبة التاريخ</h1>
+          <h1 className="game-title">العب مع المهيب</h1>
           <p className="unit-line">
             {UNIT.grade} • {UNIT.name}: {UNIT.title}
           </p>
