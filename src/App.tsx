@@ -522,7 +522,6 @@ export default function App() {
             {scorePop && <span key={scorePop.key} className="score-pop">+{num(scorePop.points)}</span>}
           </div>
           <div className="hud-item">🪙 {num(hud.coins)}</div>
-          <div className="hud-time">{STAGES[hud.stage].icon} {STAGES[hud.stage].name}</div>
         </div>
       )}
 
@@ -772,7 +771,7 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
           <button onClick={props.onMistakes}>غلطاتك</button>
           <button onClick={props.onBoard}>الترتيب</button>
         </div>
-        <div className="coming-soon">🔒 الوحدة التانية.. قريبًا</div>
+        <div className="coming-soon">🔒 الوحدة التانية.. يوم السبت</div>
       </div>
     </div>
   )
@@ -1049,7 +1048,7 @@ function Teaser(props: { onDone(): void }) {
         <p>فاكر إنك خلصت؟</p>
         <p>استناني في الوحدة التانية..</p>
       </div>
-      <div className="teaser-soon">🔒 قريبًا</div>
+      <div className="teaser-soon">🔒 يوم السبت</div>
       {canClose && <div className="teaser-tap">اضغط للمتابعة</div>}
     </div>
   )
