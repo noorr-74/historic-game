@@ -122,7 +122,6 @@ const DESPAWN_Z = 14
 // تعثر الحافة: مدة التمايل، المدة الكلية لظهور محمد علي، والفاصل بين مرتين متتاليتين
 const BUMP_STAGGER = 0.8
 const BUMP_TOTAL = 2.9
-const BUMP_COOLDOWN = 4.5
 // أول صف عوائق يصل للاعب بعد هذه الثواني من بدء الجري، أي قبل أول سؤال
 const FIRST_ROW_SECONDS = 3.0
 const BASE_SPEED = 15
@@ -1048,7 +1047,7 @@ export class Game {
     this.rowsSinceFull = 99
     this.fullStreak = 0
     this.bumpT = -1
-    this.bumpCool = 0
+    this.aliBumpFrom = 9
     this.bumpDir = 0
     this.speedFactor = 0.5
     // صفوف عوائق أولية: أول صف يصل بعد FIRST_ROW_SECONDS من بدء الجري (قبل أول سؤال)، وتتوالى بنفس الفاصل
@@ -1149,16 +1148,23 @@ export class Game {
   // ---------- تعثر الحافة ----------
   private bumpT = -1
   private bumpDir = 0
-  private bumpCool = 0
+  private aliBumpFrom = 9
   private startBump(dir: number): void {
-    if (this.phase !== 'running' || this.bumpT >= 0 || this.bumpCool > 0) return
+    // كل خبطة في الحافة: محمد علي يظهر ويزعق (من غير فترة انتظار بين الخبطات)
+    if (this.phase !== 'running') return
     this.cb.onSound?.('bump')
     this.bumpT = 0
     this.bumpDir = dir
-    this.bumpCool = BUMP_COOLDOWN
-    if (this.aliMode === 'gone') {
-      const a = this.ali
+    const a = this.ali
+    if (this.aliMode === 'bump' || this.aliMode === 'chase') {
+      // ظاهر بالفعل: يكمّل من مكانه ويقرّب تاني من غير ما يرجع لورا الكاميرا
       this.aliMode = 'bump'
+      this.aliBumpFrom = Math.min(9, Math.max(3, a.root.position.z))
+      if (a.smile) a.smile.visible = false
+      if (a.shout) a.shout.visible = true
+    } else if (this.aliMode === 'gone') {
+      this.aliMode = 'bump'
+      this.aliBumpFrom = 9
       a.root.visible = true
       a.root.position.set(this.x - dir * 1.2, 0, 9)
       a.root.rotation.set(0, 0, 0)
@@ -1240,7 +1246,6 @@ export class Game {
 
     const moving = this.phase === 'running'
     if (moving) this.speedFactor = Math.min(1, this.speedFactor + dt / 3.5)
-    if (this.bumpCool > 0) this.bumpCool -= dt
     if (this.bumpT >= 0) {
       this.bumpT += dt
       if (this.bumpT >= BUMP_TOTAL) this.endBump()
@@ -1537,7 +1542,7 @@ export class Game {
       a.root.position.x += (this.x - this.bumpDir * 1.2 - a.root.position.x) * Math.min(1, dt * 6)
       this.runPose(a, t * 16)
       let z: number
-      if (e < 0.45) z = 9 - 6 * ease(e / 0.45)
+      if (e < 0.45) z = this.aliBumpFrom - (this.aliBumpFrom - 3) * ease(e / 0.45)
       else if (e < 1.9) z = 3 + Math.sin(e * 5) * 0.12
       else z = 3 + 11 * ease((e - 1.9) / 0.9)
       a.root.position.z = z

@@ -65,6 +65,7 @@ export function unlock(): void {
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
     const d = noiseBuf.getChannelData(0)
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    loadShout()
   }
   if (ctx.state === 'suspended') void ctx.resume()
 }
@@ -139,56 +140,25 @@ function noise(out: AudioNode, t: number, dur: number, opts: { vol?: number; fre
   s.stop(t + dur + 0.02)
 }
 
-// زمجرة غضب (محمد علي): نغمتين خشنين واطيين بيهتزوا بسرعة (خشخشة الحنجرة) وطالعين نازلين زي "جرررر"
-function growl(out: AudioNode, t: number): void {
-  const c = ctx!
-  const dur = 0.75
-  const env = c.createGain()
-  env.gain.setValueAtTime(0.0001, t)
-  env.gain.exponentialRampToValueAtTime(0.9, t + 0.06)
-  env.gain.setValueAtTime(0.9, t + dur * 0.55)
-  env.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-  // اهتزاز الحنجرة: LFO بيحرّك الصوت بين عالي وواطي حوالي 30 مرة في الثانية
-  const rattle = c.createGain()
-  rattle.gain.value = 0.55
-  const lfo = c.createOscillator()
-  lfo.frequency.setValueAtTime(26, t)
-  lfo.frequency.linearRampToValueAtTime(34, t + dur)
-  const lfoAmt = c.createGain()
-  lfoAmt.gain.value = 0.45
-  lfo.connect(lfoAmt).connect(rattle.gain)
-  const lp = c.createBiquadFilter()
-  lp.type = 'lowpass'
-  lp.frequency.setValueAtTime(900, t)
-  lp.frequency.linearRampToValueAtTime(500, t + dur)
-  lp.Q.value = 4
-  for (const [f, d] of [[92, 0], [97, 0], [184, 0.3]] as const) {
-    const o = c.createOscillator()
-    o.type = 'sawtooth'
-    o.frequency.setValueAtTime(f * 1.15, t)
-    o.frequency.linearRampToValueAtTime(f * 1.25, t + 0.15)
-    o.frequency.exponentialRampToValueAtTime(f * 0.8, t + dur)
-    const g = c.createGain()
-    g.gain.value = d ? d : 0.5
-    o.connect(g).connect(lp)
-    o.start(t)
-    o.stop(t + dur + 0.05)
-  }
-  // نفَس خشن فوق الصوت
-  const s = c.createBufferSource()
-  s.buffer = noiseBuf
-  const bp = c.createBiquadFilter()
-  bp.type = 'bandpass'
-  bp.frequency.value = 450
-  bp.Q.value = 1.2
-  const ng = c.createGain()
-  ng.gain.value = 0.35
-  s.connect(bp).connect(ng).connect(lp)
-  s.start(t, Math.random() * 0.2)
-  s.stop(t + dur + 0.05)
-  lp.connect(rattle).connect(env).connect(out)
-  lfo.start(t)
-  lfo.stop(t + dur + 0.05)
+// زعقة محمد علي: تسجيل صوت راجل بيزعق (مجموعة "Male Grunt/Yelling sounds" لـ HaelDB، رخصة CC0)
+let shoutBuf: AudioBuffer | null = null
+function loadShout(): void {
+  fetch(import.meta.env.BASE_URL + "audio/ali-shout.wav")
+    .then((r) => r.arrayBuffer())
+    .then((ab) => ctx!.decodeAudioData(ab))
+    .then((b) => { shoutBuf = b })
+    .catch(() => { /* من غير الزعقة: الخبطة بس */ })
+}
+function shout(out: AudioNode, t: number): void {
+  if (!shoutBuf) return
+  const s = ctx!.createBufferSource()
+  s.buffer = shoutBuf
+  // تغيير بسيط في الطبقة كل مرة عشان ما يبقاش نفس الصوت بالظبط
+  s.playbackRate.value = 0.95 + Math.random() * 0.1
+  const g = ctx!.createGain()
+  g.gain.value = 1.1
+  s.connect(g).connect(out)
+  s.start(t)
 }
 
 let lastCoin = 0
@@ -225,8 +195,8 @@ export function play(kind: Sfx): void {
       break
     case 'bump':
       tone(o, t, 220, 0.18, { type: 'triangle', vol: 0.35, to: 130 })
-      // محمد علي بيزمجر وراه
-      growl(o, t + 0.12)
+      // محمد علي بيزعق وراه
+      shout(o, t + 0.08)
       break
     case 'question':
       tone(o, t, 784, 0.18, { type: 'triangle', vol: 0.35 })
