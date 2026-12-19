@@ -876,7 +876,7 @@ function Board(props: { onBack(): void }) {
         </button>
         <h2>ترتيب الأسبوع</h2>
       </div>
-      <div className="board-sub">{UNIT.grade} • أعلى نقاط في جولة واحدة</div>
+      <div className="board-sub">{UNIT.grade}</div>
       <div className="page-body">
         <img className="board-logo" src={LOGO_URL} alt="المهيب" draggable={false} />
         {!data ? (
