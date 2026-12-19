@@ -35,6 +35,10 @@ body {
   text-shadow: 0 1px 3px #000a;
 }
 .hud-item { white-space: nowrap; }
+/* المحاولات: قلوب حمرا أكبر شوية */
+.hud-lives { color: #ff3b4a; font-size: 1.3em; line-height: 1; display: flex; gap: 2px; filter: drop-shadow(0 1px 2px #0008); }
+/* المحاولة اللي راحت: نفس القلب باهت ورمادي */
+.hud-lives .lost { filter: grayscale(1) brightness(1.6); opacity: 0.45; }
 .hud-time {
   background: #1d4f57; padding: 4px 10px; border-radius: 999px;
   border: 1px solid #f6e7bd88;
@@ -144,7 +148,8 @@ body {
 .intro-ali { height: 40%; left: 1%; bottom: 40%; animation: intro-rise 0.6s ease-out both; }
 .intro-teacher { height: 54%; left: 50%; bottom: 25%; transform: translateX(-42%); animation: intro-rise 0.5s 0.12s ease-out both; }
 .intro-scene.out img { opacity: 0; }
-.intro-scene.out .intro-teacher { transform: translateX(-42%) translateY(8%) scale(0.92); }
+/* أول ما الجولة تبدأ الصور تختفي مع شاشة البداية في نفس اللحظة (من غير تلاشي يخليها باينة فوق العد) */
+.intro-scene.out img { transition: none; animation: none; }
 @keyframes intro-rise { from { opacity: 0; translate: 0 6%; } to { opacity: 1; translate: 0 0; } }
 
 .catch-dim {

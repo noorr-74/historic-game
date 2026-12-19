@@ -530,9 +530,15 @@ export default function App() {
 
       {playing && (
         <div className="hud">
-          <div className="hud-item">{'❤'.repeat(hud.lives)}{'♡'.repeat(Math.max(0, MAX_LIVES - hud.lives))}</div>
+          <div className="hud-item hud-lives">
+            {Array.from({ length: Math.max(MAX_LIVES, hud.lives) }, (_, i) => (
+              <span key={i} className={i < hud.lives ? '' : 'lost'}>
+                ❤️
+              </span>
+            ))}
+          </div>
           <div className="hud-item hud-score">
-            النقاط {num(score)}
+            Score {num(score)}
             {scorePop && <span key={scorePop.key} className="score-pop">+{num(scorePop.points)}</span>}
           </div>
           <div className="hud-item">🪙 {num(hud.coins)}</div>
