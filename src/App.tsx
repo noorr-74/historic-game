@@ -9,8 +9,10 @@ import {
   type Hud,
   type RewardKind,
 } from './game/Game'
-import { UNIT, type Question } from './content/questions'
+import { UNIT } from './content/questions'
 import * as progress from './progress'
+import * as backend from './backend'
+import type { Account, BoardResult, RoundQuestion } from './backend'
 import * as audio from './audio'
 import { Fireworks } from './ui/Fireworks'
 import { CountUp } from './ui/CountUp'
@@ -22,12 +24,7 @@ const REWARD_TEXT: Record<RewardKind, string> = {
 }
 
 const ANSWER_SECONDS = 30
-// النقاط: 100 للإجابة الصحيحة + لحد 50 على السرعة (كاملة لو جاوب في ثانيتين، وتقل لحد صفر عند 20 ثانية)
-const BASE_POINTS = 100
-const SPEED_POINTS = 50
-function pointsFor(seconds: number): number {
-  return BASE_POINTS + Math.round(SPEED_POINTS * Math.max(0, Math.min(1, (20 - seconds) / 18)))
-}
+// النقاط (100 للصح + لحد 50 على السرعة) بتتحسب على السيرفر: hg_answer في supabase/schema.sql
 // مدة ظهور صح/غلط على الزرار قبل ما الجري يكمل
 const FEEDBACK_MS = 750
 
@@ -68,18 +65,20 @@ const INITIAL_HUD: Hud = {
   stage: 0, answered: 0, catchT: -1, bumpT: -1, finishT: -1,
 }
 
-/** سؤال معروض: الاختيارات بترتيب ملخبط، و correct رقم الصح بعد اللخبطة */
+/** سؤال معروض: الاختيارات بترتيب ملخبط، و order[i] = رقم الاختيار i في ترتيبه الأصلي */
 interface ShownQuestion {
-  q: Question
+  q: RoundQuestion
   index: number
   choices: string[]
-  correct: number
+  order: number[]
   shownAt: number
 }
 /** نتيجة سؤال في الجولة. chosen = null لو الوقت خلص */
 interface Answer {
-  q: Question
+  q: RoundQuestion
   chosen: string | null
+  /** الإجابة الصح (null لو النت فصل وما عرفناهاش) */
+  right: string | null
   ok: boolean
   points: number
   seconds: number
@@ -99,13 +98,13 @@ interface Summary {
 }
 type Screen = 'none' | 'mistakes' | 'board' | 'teaser'
 
-function shuffledChoices(q: Question): { choices: string[]; correct: number } {
-  const idx = [0, 1, 2, 3]
-  for (let i = 3; i > 0; i--) {
+function shuffledChoices(q: RoundQuestion): { choices: string[]; order: number[] } {
+  const idx = q.choices.map((_, i) => i)
+  for (let i = idx.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[idx[i], idx[j]] = [idx[j], idx[i]]
   }
-  return { choices: idx.map((i) => q.choices[i]), correct: idx.indexOf(q.correct) }
+  return { choices: idx.map((i) => q.choices[i]), order: idx }
 }
 
 /** النجوم والعنوان حسب الإجابات الصحيحة. لو اتمسك قبل القلعة: نجمتين بالكتير ومن غير "قفلت" */
@@ -133,11 +132,15 @@ export default function App() {
   const [scorePop, setScorePop] = useState<{ key: number; points: number } | null>(null)
   const [summary, setSummary] = useState<Summary | null>(null)
   const [screen, setScreen] = useState<Screen>('none')
-  const [best, setBest] = useState(() => progress.bestScore())
+  const [acct, setAcct] = useState<Account | null>(() => backend.account())
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState('')
   // بعد شاشة التشويق نكمل للزرار اللي داسه
   const afterTeaser = useRef<(() => void) | null>(null)
   // أسئلة الجولة الحالية وإجاباتها (ref عشان callbacks اللعبة تشوف آخر قيمة)
-  const roundRef = useRef<Question[]>([])
+  const roundRef = useRef<RoundQuestion[]>([])
+  // الإجابة اتبعتت ومستنيين رد السيرفر
+  const answeringRef = useRef(false)
   const answersRef = useRef<Answer[]>([])
   const scoreRef = useRef(0)
 
@@ -156,13 +159,14 @@ export default function App() {
       onQuestion: (index) => {
         const q = roundRef.current[index]
         if (!q) return
-        progress.markSeen(q)
+        backend.show(index)
         audio.play('question')
-        const { choices, correct } = shuffledChoices(q)
+        const { choices, order } = shuffledChoices(q)
         const t = performance.now()
         setNow(t)
         setFeedback(null)
-        setShown({ q, index, choices, correct, shownAt: t })
+        answeringRef.current = false
+        setShown({ q, index, choices, order, shownAt: t })
       },
     })
     gameRef.current = game
@@ -192,13 +196,36 @@ export default function App() {
     }
   }, [])
 
-  const startRound = useCallback(() => {
+  // نتأكد من الحساب ونجيب أعلى نقاط الأسبوع
+  useEffect(() => {
+    void backend.refreshAccount().then(setAcct)
+  }, [])
+
+  const startingRef = useRef(false)
+  const startRound = useCallback(async () => {
+    if (startingRef.current) return
+    startingRef.current = true
     // الصوت لازم يتفتح من جوه ضغطة المستخدم
     audio.unlock()
+    audio.play('click')
+    setStartError('')
+    setStarting(true)
+    let qs: RoundQuestion[]
+    try {
+      // الأسئلة من السيرفر قبل العد
+      qs = await backend.startRound()
+    } catch (e) {
+      console.warn('start round failed', e)
+      setStartError('النت فاصل.. اتأكد من النت وجرّب تاني')
+      window.setTimeout(() => setStartError(''), 4000)
+      return
+    } finally {
+      startingRef.current = false
+      setStarting(false)
+    }
     // العد 3-2-1 من غير موسيقى
     audio.stopMusic()
-    audio.play('click')
-    roundRef.current = progress.pickRound()
+    roundRef.current = qs
     answersRef.current = []
     scoreRef.current = 0
     setScore(0)
@@ -210,14 +237,27 @@ export default function App() {
   }, [])
 
   // ---------- السؤال ----------
+  // الاختيار اللي داسه ومستني رد السيرفر (undefined = لسه ما اختارش)
+  const [picked, setPicked] = useState<number | null | undefined>(undefined)
   const secondsUsed = shown ? (now - shown.shownAt) / 1000 : 0
   const secondsLeft = Math.max(0, Math.ceil(ANSWER_SECONDS - secondsUsed))
 
-  const finishAnswer = useCallback((s: ShownQuestion, pick: number | null) => {
+  const finishAnswer = useCallback(async (s: ShownQuestion, pick: number | null) => {
+    if (answeringRef.current) return
+    answeringRef.current = true
+    setPicked(pick)
     const seconds = Math.min(ANSWER_SECONDS, (performance.now() - s.shownAt) / 1000)
-    const ok = pick !== null && pick === s.correct
-    const points = ok ? pointsFor(seconds) : 0
-    answersRef.current[s.index] = { q: s.q, chosen: pick === null ? null : s.choices[pick], ok, points, seconds }
+    // الصح بيتحدد على السيرفر
+    let res: backend.AnswerResult
+    try {
+      res = await backend.answer(s.index, pick === null ? null : s.order[pick])
+    } catch (e) {
+      console.warn('answer failed', e)
+      res = { ok: false, correct: -1, points: 0 }
+    }
+    const { ok, points } = res
+    const right = res.correct >= 0 ? s.q.choices[res.correct] : null
+    answersRef.current[s.index] = { q: s.q, chosen: pick === null ? null : s.choices[pick], right, ok, points, seconds }
     if (ok) {
       scoreRef.current += points
       setScore(scoreRef.current)
@@ -228,6 +268,7 @@ export default function App() {
     window.setTimeout(() => {
       setShown(null)
       setFeedback(null)
+      setPicked(undefined)
       gameRef.current?.answerQuestion(ok)
     }, FEEDBACK_MS)
   }, [])
@@ -239,7 +280,7 @@ export default function App() {
   }, [shown, feedback])
 
   useEffect(() => {
-    if (shown && !feedback && secondsUsed >= ANSWER_SECONDS) finishAnswer(shown, null)
+    if (shown && !feedback && secondsUsed >= ANSWER_SECONDS) void finishAnswer(shown, null)
   }, [shown, feedback, secondsUsed, finishAnswer])
 
   useEffect(() => {
@@ -357,34 +398,44 @@ export default function App() {
 
   // ---------- نهاية الجولة: نحسب الملخص ونسجل النقاط مرة واحدة ----------
   const ended = hud.phase === 'over' || hud.phase === 'complete'
+  const finishingRef = useRef(false)
   useEffect(() => {
-    if (!ended || summary) return
+    if (!ended || summary || finishingRef.current) return
+    finishingRef.current = true
     const answers = answersRef.current
-    const finalScore = scoreRef.current
-    const rankBefore = progress.myRank()
-    // "رقم جديد" بس لو كان له رقم قبل كده (مش في أول جولة خالص)
-    const hadBest = progress.bestScore() > 0
-    const newBest = progress.recordScore(finalScore) && hadBest
-    setBest(progress.bestScore())
-    const done = answers.filter(Boolean)
-    const marks: Summary['marks'] = Array.from({ length: QUESTION_COUNT }, (_, i) => {
-      const a = answers[i]
-      return a ? (a.ok ? 'ok' : 'bad') : 'none'
-    })
-    setSummary({
-      won: hud.phase === 'complete',
-      score: finalScore,
-      correct: done.filter((a) => a.ok).length,
-      answered: hud.answered,
-      marks,
-      avgSeconds: done.length ? done.reduce((s, a) => s + a.seconds, 0) / done.length : 0,
-      coins: hud.coins,
-      rank: progress.myRank(),
-      rankBefore,
-      newBest,
-      mistakes: done.filter((a) => !a.ok),
-    })
-  }, [ended, summary, hud.phase, hud.answered, hud.coins])
+    const won = hud.phase === 'complete'
+    const answered = hud.answered
+    const coins = hud.coins
+    // النقاط والترتيب من السيرفر؛ لو النت فاصل نعرض اللي عندنا من غير ترتيب
+    backend
+      .finish(won, scoreRef.current)
+      .catch((e: unknown): backend.FinishResult => {
+        console.warn('finish failed', e)
+        return { score: scoreRef.current, best: acct?.best ?? 0, newBest: false, rank: 0, rankBefore: 0 }
+      })
+      .then((r) => {
+        finishingRef.current = false
+        setAcct(backend.account())
+        const done = answers.filter(Boolean)
+        const marks: Summary['marks'] = Array.from({ length: QUESTION_COUNT }, (_, i) => {
+          const a = answers[i]
+          return a ? (a.ok ? 'ok' : 'bad') : 'none'
+        })
+        setSummary({
+          won,
+          score: r.score,
+          correct: done.filter((a) => a.ok).length,
+          answered,
+          marks,
+          avgSeconds: done.length ? done.reduce((s, a) => s + a.seconds, 0) / done.length : 0,
+          coins,
+          rank: r.rank,
+          rankBefore: r.rankBefore,
+          newBest: r.newBest,
+          mistakes: done.filter((a) => !a.ok),
+        })
+      })
+  }, [ended, summary, hud.phase, hud.answered, hud.coins, acct])
 
   // أزرار الكارت: أول مرة بعد ما يوصل القلعة تظهر شاشة التشويق قبل ما يكمل
   const fromCard = useCallback(
@@ -535,22 +586,40 @@ export default function App() {
           <p className="unit-line">
             {UNIT.grade} • {UNIT.name}: {UNIT.title}
           </p>
-          {best > 0 && <p className="best-line">أحسن نقاط ليك: {num(best)}</p>}
-          <div className="start-buttons">
-            <button disabled={hud.loading} onClick={startRound}>
-              {hud.loading ? 'جاري التحميل…' : 'ابدأ'}
-            </button>
-            <button className="secondary" onClick={() => setScreen('board')}>
-              🏆 الترتيب
-            </button>
-          </div>
+          {acct ? (
+            <>
+              <p className="hello-line">
+                أهلًا يا {acct.name}
+                <button
+                  className="link-btn"
+                  onClick={() => {
+                    backend.logout()
+                    setAcct(null)
+                  }}
+                >
+                  مش أنت؟
+                </button>
+              </p>
+              {acct.best > 0 && <p className="best-line">أحسن نقاط ليك الأسبوع ده: {num(acct.best)}</p>}
+              <div className="start-buttons">
+                <button disabled={hud.loading || starting} onClick={() => void startRound()}>
+                  {hud.loading ? 'جاري التحميل…' : starting ? 'بنجهّز الأسئلة…' : 'ابدأ'}
+                </button>
+                <button className="secondary" onClick={() => setScreen('board')}>
+                  🏆 الترتيب
+                </button>
+              </div>
+            </>
+          ) : (
+            <Login onDone={setAcct} />
+          )}
         </div>
       )}
 
       {showCard && summary && (
         <ResultCard
           s={summary}
-          onAgain={() => fromCard(startRound)}
+          onAgain={() => fromCard(() => void startRound())}
           onMistakes={() => fromCard(() => setScreen('mistakes'))}
           onBoard={() => fromCard(() => setScreen('board'))}
         />
@@ -559,6 +628,7 @@ export default function App() {
       {screen === 'mistakes' && summary && <Mistakes s={summary} onBack={() => setScreen('none')} />}
       {screen === 'board' && <Board onBack={() => setScreen('none')} />}
       {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
+      {startError && <div className="net-toast">{startError}</div>}
 
       {canPause && (
         <button
@@ -604,8 +674,14 @@ export default function App() {
               {shown.choices.map((c, i) => {
                 let cls = ''
                 if (feedback && feedback.pick === i) cls = feedback.ok ? 'right' : 'wrong'
+                else if (!feedback && picked === i) cls = 'waiting'
                 return (
-                  <button key={c + i} className={cls} disabled={!!feedback} onClick={() => finishAnswer(shown, i)}>
+                  <button
+                    key={c + i}
+                    className={cls}
+                    disabled={!!feedback || picked !== undefined}
+                    onClick={() => void finishAnswer(shown, i)}
+                  >
                     {c}
                   </button>
                 )
@@ -696,12 +772,12 @@ function Mistakes(props: { s: Summary; onBack(): void }) {
           <div className="empty">{s.answered > 0 ? 'ولا غلطة! 👏' : 'ملحقتش توصل لأي سؤال المرة دي'}</div>
         ) : (
           s.mistakes.map((m) => {
-            const right = m.q.choices[m.q.correct]
+            const right = m.right
             return (
               <div key={m.q.id} className="mistake">
                 <div className="mq">{m.q.text}</div>
                 <div className="mine">{m.chosen === null ? '⏱ الوقت خلص' : `✕ إجابتك: ${m.chosen}`}</div>
-                <div className="right">✓ الصح: {right}</div>
+                {right !== null && <div className="right">✓ الصح: {right}</div>}
               </div>
             )
           })
@@ -724,8 +800,22 @@ function Avatar(props: { name: string; size?: number }) {
 }
 
 function Board(props: { onBack(): void }) {
-  const list = progress.leaderboard()
-  const meIdx = list.findIndex((e) => e.me)
+  const [data, setData] = useState<BoardResult | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    backend
+      .board()
+      .then((d) => live && setData(d))
+      .catch((e: unknown) => {
+        console.warn('board failed', e)
+        if (live) setFailed(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+  const list = data?.top ?? []
   const podium = [list[1], list[0], list[2]]
   const rest = list.slice(3, 13)
   return (
@@ -738,46 +828,145 @@ function Board(props: { onBack(): void }) {
       </div>
       <div className="board-sub">{UNIT.grade} • أعلى نقاط في جولة واحدة</div>
       <div className="page-body">
-        <div className="honor-title">مرتبة الشرف</div>
-        <div className="podium">
-          {podium.map((e, i) =>
-            e ? (
-              <div key={e.name + i} className={'pod pod-' + (i === 1 ? 1 : i === 0 ? 2 : 3) + (e.me ? ' me' : '')}>
-                <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
-                <Avatar name={e.name} size={i === 1 ? 54 : 44} />
-                <div className="pname">{e.name}</div>
-                <div className="pscore">{num(e.score)}</div>
-                <div className="block" />
-              </div>
-            ) : (
-              <div key={'empty' + i} className="pod" />
-            ),
-          )}
-        </div>
-        <div className="rows">
-          {rest.map((e, i) => (
-            <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
-              <span className="rk">{num(i + 4)}</span>
-              <Avatar name={e.name} />
-              <span className="nm">{e.name}</span>
-              <span className="sc">{num(e.score)}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="my-rank">
-        {meIdx >= 0 ? (
-          <>
-            <span className="rk">{num(meIdx + 1)}</span>
-            <Avatar name="أنت" />
-            <span className="nm">ترتيبك</span>
-            <span className="sc">{num(list[meIdx].score)}</span>
-          </>
+        {!data ? (
+          <div className="empty">{failed ? 'النت فاصل.. ارجع وجرّب تاني' : 'جاري التحميل…'}</div>
+        ) : list.length === 0 ? (
+          <div className="empty">لسه محدش لعب الأسبوع ده.. كن الأول!</div>
         ) : (
-          <span className="nm">لسه ملعبتش الأسبوع ده.. العب وادخل الترتيب</span>
+          <>
+            <div className="honor-title">مرتبة الشرف</div>
+            <div className="podium">
+              {podium.map((e, i) =>
+                e ? (
+                  <div key={e.name + i} className={'pod pod-' + (i === 1 ? 1 : i === 0 ? 2 : 3) + (e.me ? ' me' : '')}>
+                    <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
+                    <Avatar name={e.name} size={i === 1 ? 54 : 44} />
+                    <div className="pname">{e.name}</div>
+                    <div className="pscore">{num(e.score)}</div>
+                    <div className="block" />
+                  </div>
+                ) : (
+                  <div key={'empty' + i} className="pod" />
+                ),
+              )}
+            </div>
+            <div className="rows">
+              {rest.map((e, i) => (
+                <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
+                  <span className="rk">{num(i + 4)}</span>
+                  <Avatar name={e.name} />
+                  <span className="nm">{e.name}</span>
+                  <span className="sc">{num(e.score)}</span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
+      {data && (
+        <div className="my-rank">
+          {data.me ? (
+            <>
+              <span className="rk">{num(data.me.rank)}</span>
+              <Avatar name={backend.account()?.name ?? 'أنت'} />
+              <span className="nm">ترتيبك</span>
+              <span className="sc">{num(data.me.score)}</span>
+            </>
+          ) : (
+            <span className="nm">لسه ملعبتش الأسبوع ده.. العب وادخل الترتيب</span>
+          )}
+        </div>
+      )}
     </div>
+  )
+}
+
+// ---------- الدخول ----------
+// برقم الموبايل بس. لو الرقم جديد نسأله عن اسمه (اللي هيظهر في الترتيب).
+function Login(props: { onDone(a: Account): void }) {
+  const [phone, setPhone] = useState('')
+  const [name, setName] = useState('')
+  const [step, setStep] = useState<'phone' | 'name'>('phone')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const p = backend.normalizePhone(phone)
+
+  const submitPhone = async (): Promise<void> => {
+    if (!backend.phoneOk(p)) return setError('اكتب رقم موبايلك صح (11 رقم يبدأ بـ 01)')
+    setError('')
+    setBusy(true)
+    try {
+      const a = await backend.login(p)
+      if (a) props.onDone(a)
+      else setStep('name')
+    } catch (e) {
+      console.warn('login failed', e)
+      setError('النت فاصل.. جرّب تاني')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const submitName = async (): Promise<void> => {
+    const n = name.trim()
+    if (n.length < 2 || n.length > 20) return setError('الاسم من 2 لـ 20 حرف')
+    setError('')
+    setBusy(true)
+    try {
+      props.onDone(await backend.register(p, n))
+    } catch (e) {
+      console.warn('register failed', e)
+      setError('النت فاصل.. جرّب تاني')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="login"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void (step === 'phone' ? submitPhone() : submitName())
+      }}
+    >
+      {step === 'phone' ? (
+        <>
+          <label htmlFor="phone">ادخل برقم موبايلك</label>
+          <input
+            id="phone"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel"
+            dir="ltr"
+            placeholder="01xxxxxxxxx"
+            maxLength={16}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+          <p className="login-note">رقمك إنت مش رقم ولي الأمر. مش هيظهر لحد.</p>
+        </>
+      ) : (
+        <>
+          <label htmlFor="name">أول مرة تلعب! اسمك إيه؟</label>
+          <input
+            id="name"
+            type="text"
+            autoComplete="given-name"
+            placeholder="الاسم اللي هيظهر في الترتيب"
+            maxLength={20}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button type="button" className="link-btn" onClick={() => setStep('phone')}>
+            غيّر الرقم (<span dir="ltr">{p}</span>)
+          </button>
+        </>
+      )}
+      {error && <p className="form-error">{error}</p>}
+      <button type="submit" disabled={busy}>
+        {busy ? 'لحظة…' : step === 'phone' ? 'دخول' : 'يلا نلعب'}
+      </button>
+    </form>
   )
 }
 

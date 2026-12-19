@@ -42,4 +42,8 @@ function devSave(): Plugin {
   }
 }
 
-export default defineConfig({ plugins: [react(), devSave()] })
+// صفحتين في البناء: اللعبة (index.html) ولوحة المستر (teacher.html)
+export default defineConfig({
+  plugins: [react(), devSave()],
+  build: { rollupOptions: { input: { main: resolve("index.html"), teacher: resolve("teacher.html") } } },
+})

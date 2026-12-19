@@ -1,0 +1,359 @@
+-- لعبة التاريخ: قاعدة البيانات (Supabase / Postgres)
+-- بيتشغّل مرة واحدة في SQL Editor. آمن لو اتشغّل تاني (بيعيد تعريف الدوال بس).
+--
+-- الفكرة: الموبايل (المفتاح العام anon) ما يقدرش يقرا أو يكتب في أي جدول مباشرة.
+-- كل حاجة بتعدي من دوال hg_* على السيرفر، فالإجابة الصح ما بتنزلش على الموبايل
+-- قبل ما الطالب يجاوب، والنقاط ووقت الإجابة بيتحسبوا هنا مش على الجهاز.
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- ---------- الجداول ----------
+create table if not exists app_config (
+  key text primary key,
+  value text not null
+);
+
+create table if not exists students (
+  id uuid primary key default gen_random_uuid(),
+  phone text not null unique check (phone ~ '^01[0125][0-9]{8}$'),
+  name text not null check (char_length(name) between 2 and 20),
+  grade text not null default 'bac2',
+  icon text,
+  -- مفتاح الجلسة اللي بيتحفظ على الموبايل بعد الدخول
+  token uuid not null unique default gen_random_uuid(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists questions (
+  id text primary key,
+  unit text not null,
+  level text not null check (level in ('easy', 'medium', 'hard')),
+  text text not null,
+  choices text[] not null check (array_length(choices, 1) = 4),
+  correct int not null check (correct between 0 and 3),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- الأسئلة اللي ظهرت للطالب (ما تتكررش لحد ما أسئلة مستواها تخلص)
+create table if not exists seen (
+  student_id uuid not null references students on delete cascade,
+  question_id text not null references questions on delete cascade,
+  primary key (student_id, question_id)
+);
+
+create table if not exists rounds (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references students on delete cascade,
+  unit text not null,
+  grade text not null,
+  question_ids text[] not null,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  score int not null default 0,
+  correct int not null default 0,
+  answered int not null default 0,
+  won boolean
+);
+create index if not exists rounds_student on rounds (student_id, started_at desc);
+
+create table if not exists answers (
+  round_id uuid not null references rounds on delete cascade,
+  idx int not null,
+  question_id text not null references questions,
+  shown_at timestamptz not null,
+  answered_at timestamptz,
+  chosen int,
+  ok boolean,
+  points int,
+  primary key (round_id, idx)
+);
+
+-- أعلى نقاط للطالب في جولة واحدة في كل أسبوع (السبت للجمعة بتوقيت القاهرة)
+create table if not exists weekly_best (
+  student_id uuid not null references students on delete cascade,
+  grade text not null,
+  week_start date not null,
+  score int not null,
+  achieved_at timestamptz not null,
+  round_id uuid references rounds on delete set null,
+  primary key (student_id, week_start)
+);
+create index if not exists weekly_best_board on weekly_best (grade, week_start, score desc, achieved_at);
+
+alter table app_config enable row level security;
+alter table students enable row level security;
+alter table questions enable row level security;
+alter table seen enable row level security;
+alter table rounds enable row level security;
+alter table answers enable row level security;
+alter table weekly_best enable row level security;
+
+-- ---------- دوال مساعدة (مش متاحة للموبايل) ----------
+-- أول يوم في الأسبوع (السبت) بتوقيت القاهرة
+create or replace function hg_week_start(ts timestamptz) returns date
+language sql stable set search_path = public as $$
+  select (ts at time zone 'Africa/Cairo')::date
+       - ((extract(dow from (ts at time zone 'Africa/Cairo'))::int + 1) % 7)
+$$;
+
+create or replace function hg_student(p_token uuid) returns students
+language plpgsql stable security definer set search_path = public as $$
+declare s students;
+begin
+  select * into s from students where token = p_token;
+  if not found then raise exception 'no_account'; end if;
+  return s;
+end $$;
+
+-- ترتيب الطالب في أسبوع (0 لو مالوش نقاط)؛ عند التعادل الأسبق أعلى
+create or replace function hg_rank(p_student uuid, p_grade text, p_week date) returns int
+language plpgsql stable security definer set search_path = public as $$
+declare me weekly_best;
+begin
+  select * into me from weekly_best where student_id = p_student and week_start = p_week and grade = p_grade;
+  if not found then return 0; end if;
+  return 1 + (select count(*)::int from weekly_best o
+    where o.grade = me.grade and o.week_start = me.week_start
+      and (o.score > me.score or (o.score = me.score and o.achieved_at < me.achieved_at)));
+end $$;
+
+create or replace function hg_account_json(s students) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'token', s.token, 'name', s.name, 'icon', s.icon, 'grade', s.grade,
+    'best', coalesce((select score from weekly_best where student_id = s.id and week_start = hg_week_start(now())), 0)
+  )
+$$;
+
+-- ---------- الحساب ----------
+create or replace function hg_login(p_phone text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  select * into s from students where phone = trim(p_phone);
+  if not found then return null; end if;
+  return hg_account_json(s);
+end $$;
+
+create or replace function hg_register(p_phone text, p_name text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if trim(p_phone) !~ '^01[0125][0-9]{8}$' then raise exception 'bad_phone'; end if;
+  if char_length(trim(p_name)) not between 2 and 20 then raise exception 'bad_name'; end if;
+  insert into students (phone, name) values (trim(p_phone), trim(p_name)) on conflict (phone) do nothing;
+  select * into s from students where phone = trim(p_phone);
+  return hg_account_json(s);
+end $$;
+
+create or replace function hg_me(p_token uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  select * into s from students where token = p_token;
+  if not found then return null; end if;
+  return hg_account_json(s);
+end $$;
+
+-- ---------- الجولة ----------
+-- 20 سؤال بالترتيب: 4 سهل، 4 متوسط، 12 صعب. من غير الإجابة الصح.
+create or replace function hg_start_round(p_token uuid, p_unit text default 'bac2-u1') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  s students;
+  plan record;
+  picked text[];
+  more text[];
+  ids text[] := '{}';
+  rid uuid;
+  qs jsonb;
+begin
+  s := hg_student(p_token);
+  for plan in select * from (values (1, 'easy', 4), (2, 'medium', 4), (3, 'hard', 12)) v(o, lvl, cnt) order by o loop
+    select coalesce(array_agg(id), '{}') into picked from (
+      select q.id from questions q
+      where q.unit = p_unit and q.level = plan.lvl and q.active
+        and not exists (select 1 from seen x where x.student_id = s.id and x.question_id = q.id)
+      order by random() limit plan.cnt
+    ) t;
+    if coalesce(array_length(picked, 1), 0) < plan.cnt then
+      -- البنك خلص للمستوى ده: دورة جديدة، ونكمّل من الباقي
+      delete from seen x using questions q
+      where x.student_id = s.id and x.question_id = q.id and q.unit = p_unit and q.level = plan.lvl;
+      select coalesce(array_agg(id), '{}') into more from (
+        select q.id from questions q
+        where q.unit = p_unit and q.level = plan.lvl and q.active and not (q.id = any (picked))
+        order by random() limit plan.cnt - coalesce(array_length(picked, 1), 0)
+      ) t;
+      picked := picked || more;
+    end if;
+    ids := ids || picked;
+  end loop;
+  if coalesce(array_length(ids, 1), 0) = 0 then raise exception 'no_questions'; end if;
+
+  insert into rounds (student_id, unit, grade, question_ids) values (s.id, p_unit, s.grade, ids) returning id into rid;
+  select jsonb_agg(jsonb_build_object('id', q.id, 'text', q.text, 'choices', to_jsonb(q.choices), 'level', q.level) order by o.n)
+    into qs
+  from unnest(ids) with ordinality o(id, n) join questions q on q.id = o.id;
+  return jsonb_build_object('round', rid, 'questions', qs);
+end $$;
+
+-- السؤال ظهر على الشاشة: من هنا بيبدأ عدّ وقت الإجابة، ويتسجل إن الطالب شافه
+create or replace function hg_show(p_token uuid, p_round uuid, p_idx int) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare s students; r rounds; qid text;
+begin
+  s := hg_student(p_token);
+  select * into r from rounds where id = p_round and student_id = s.id and finished_at is null;
+  if not found then raise exception 'no_round'; end if;
+  qid := r.question_ids[p_idx + 1];
+  if qid is null then raise exception 'bad_index'; end if;
+  insert into answers (round_id, idx, question_id, shown_at) values (p_round, p_idx, qid, clock_timestamp())
+    on conflict do nothing;
+  insert into seen (student_id, question_id) values (s.id, qid) on conflict do nothing;
+  return true;
+end $$;
+
+-- الإجابة (p_choice = رقم الاختيار في ترتيبه الأصلي، أو null لو الوقت خلص).
+-- أول إجابة بس اللي بتتحسب. النقاط: 100 + لحد 50 على السرعة (كاملة في ثانيتين، وصفر عند 20 ثانية).
+create or replace function hg_answer(p_token uuid, p_round uuid, p_idx int, p_choice int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students; a answers; c int; secs numeric; v_ok boolean; v_pts int;
+begin
+  s := hg_student(p_token);
+  perform 1 from rounds where id = p_round and student_id = s.id and finished_at is null;
+  if not found then raise exception 'no_round'; end if;
+  select * into a from answers where round_id = p_round and idx = p_idx for update;
+  if not found then raise exception 'not_shown'; end if;
+  select correct into c from questions where id = a.question_id;
+  if a.answered_at is null then
+    -- نطرح ربع ثانية تقريبًا وقت النت في الطلبين
+    secs := greatest(0, extract(epoch from clock_timestamp() - a.shown_at) - 0.25);
+    v_ok := p_choice is not null and p_choice = c and secs <= 32;
+    v_pts := case when v_ok then 100 + round(50 * greatest(0, least(1, (20 - secs) / 18)))::int else 0 end;
+    update answers set answered_at = clock_timestamp(), chosen = p_choice, ok = v_ok, points = v_pts
+      where round_id = p_round and idx = p_idx;
+  else
+    v_ok := a.ok;
+    v_pts := a.points;
+  end if;
+  return jsonb_build_object('ok', v_ok, 'correct', c, 'points', v_pts);
+end $$;
+
+-- نهاية الجولة: النقاط من الإجابات المتسجلة بس، وتحديث أعلى نقاط الأسبوع
+create or replace function hg_finish(p_token uuid, p_round uuid, p_won boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students; r rounds; wk date; prev int; rank_before int; v_score int; v_correct int; v_answered int;
+begin
+  s := hg_student(p_token);
+  select * into r from rounds where id = p_round and student_id = s.id for update;
+  if not found then raise exception 'no_round'; end if;
+  wk := hg_week_start(now());
+  prev := coalesce((select score from weekly_best where student_id = s.id and week_start = wk), 0);
+  rank_before := hg_rank(s.id, s.grade, wk);
+  if r.finished_at is null then
+    select coalesce(sum(points), 0), count(*) filter (where ok), count(*) filter (where answered_at is not null)
+      into v_score, v_correct, v_answered
+    from answers where round_id = p_round;
+    update rounds set finished_at = clock_timestamp(), score = v_score, correct = v_correct, answered = v_answered, won = p_won
+      where id = p_round;
+    if v_score > 0 then
+      insert into weekly_best (student_id, grade, week_start, score, achieved_at, round_id)
+        values (s.id, s.grade, wk, v_score, clock_timestamp(), p_round)
+      on conflict (student_id, week_start) do update
+        set score = excluded.score, achieved_at = excluded.achieved_at, round_id = excluded.round_id
+        where excluded.score > weekly_best.score;
+    end if;
+  else
+    v_score := r.score;
+  end if;
+  return jsonb_build_object(
+    'score', v_score,
+    'best', greatest(prev, v_score),
+    'new_best', prev > 0 and v_score > prev,
+    'rank', hg_rank(s.id, s.grade, wk),
+    'rank_before', rank_before
+  );
+end $$;
+
+-- ---------- الترتيب ----------
+create or replace function hg_board(p_token uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students; wk date; top jsonb; mine weekly_best;
+begin
+  s := hg_student(p_token);
+  wk := hg_week_start(now());
+  select coalesce(jsonb_agg(jsonb_build_object('name', t.name, 'icon', t.icon, 'score', t.score, 'me', t.me) order by t.score desc, t.achieved_at), '[]')
+    into top
+  from (
+    select st.name, st.icon, w.score, w.achieved_at, w.student_id = s.id as me
+    from weekly_best w join students st on st.id = w.student_id
+    where w.grade = s.grade and w.week_start = wk
+    order by w.score desc, w.achieved_at limit 13
+  ) t;
+  select * into mine from weekly_best where student_id = s.id and week_start = wk;
+  return jsonb_build_object(
+    'top', top,
+    'me', case when mine.student_id is null then null
+               else jsonb_build_object('rank', hg_rank(s.id, s.grade, wk), 'score', mine.score) end
+  );
+end $$;
+
+-- ---------- لوحة المستر ----------
+-- أعلى 3 لكل سنة في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي) بالاسم والموبايل
+create or replace function hg_teacher_report(p_password text, p_week date default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare h text; wk date;
+begin
+  select value into h from app_config where key = 'teacher_password';
+  if h is null or crypt(coalesce(p_password, ''), h) <> h then
+    perform pg_sleep(1);
+    raise exception 'wrong_password';
+  end if;
+  wk := coalesce(p_week, hg_week_start(now()));
+  return jsonb_build_object(
+    'week_start', wk,
+    'current_week', hg_week_start(now()),
+    'weeks', (select coalesce(jsonb_agg(distinct week_start order by week_start desc), '[]') from weekly_best),
+    'players', (select coalesce(jsonb_object_agg(grade, n), '{}') from (
+        select grade, count(*) n from weekly_best where week_start = wk group by grade) p),
+    'students_total', (select count(*) from students),
+    'top', (select coalesce(jsonb_agg(jsonb_build_object(
+          'grade', t.grade, 'rank', t.rn, 'name', t.name, 'phone', t.phone, 'score', t.score, 'at', t.achieved_at)
+          order by t.grade, t.rn), '[]')
+      from (
+        select w.grade, st.name, st.phone, w.score, w.achieved_at,
+               row_number() over (partition by w.grade order by w.score desc, w.achieved_at) rn
+        from weekly_best w join students st on st.id = w.student_id
+        where w.week_start = wk
+      ) t where t.rn <= 3)
+  );
+end $$;
+
+-- كلمة سر لوحة المستر: بتتعمل من SQL Editor بس (مش متاحة للموبايل):
+--   select hg_admin_set_teacher_password('كلمة السر');
+create or replace function hg_admin_set_teacher_password(p_password text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if char_length(p_password) < 6 then raise exception 'password_too_short'; end if;
+  insert into app_config (key, value) values ('teacher_password', crypt(p_password, gen_salt('bf')))
+    on conflict (key) do update set value = excluded.value;
+  return 'ok';
+end $$;
+
+-- ---------- الصلاحيات ----------
+-- الموبايل مالوش أي وصول للجداول؛ الدوال اللي تحت بس
+revoke all on all tables in schema public from anon, authenticated;
+revoke execute on all functions in schema public from public, anon, authenticated;
+grant execute on function
+  hg_login(text),
+  hg_register(text, text),
+  hg_me(uuid),
+  hg_start_round(uuid, text),
+  hg_show(uuid, uuid, int),
+  hg_answer(uuid, uuid, int, int),
+  hg_finish(uuid, uuid, boolean),
+  hg_board(uuid),
+  hg_teacher_report(text, date)
+to anon;

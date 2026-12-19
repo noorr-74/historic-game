@@ -1,0 +1,47 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; background: #f4ead2; color: #2a1d12;
+  font-family: 'Segoe UI', Tahoma, 'Noto Sans Arabic', Arial, sans-serif;
+}
+#root { padding: 20px 14px 40px; }
+h1 { margin: 0; font-size: 26px; color: #1d4f57; }
+h2 { margin: 0 0 12px; font-size: 19px; color: #1d4f57; }
+button, select, input { font: inherit; }
+
+.t-wrap { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.t-head { display: flex; align-items: center; justify-content: space-between; }
+.t-card { background: #fffaf0; border: 1px solid #d9c9a3; border-radius: 16px; padding: 16px; box-shadow: 0 2px 8px #6b4f2a1a; }
+
+.t-login { max-width: 360px; margin: 12vh auto 0; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.t-login label { font-weight: 700; }
+.t-login input, .t-bar select {
+  padding: 10px 12px; border-radius: 10px; border: 2px solid #c9a227; background: #fff; font-size: 17px;
+}
+.t-login button, .t-excel {
+  padding: 12px; border: 0; border-radius: 12px; background: #f2b429; color: #3a2400; font-size: 18px; font-weight: 800; cursor: pointer;
+}
+button:disabled { opacity: 0.55; cursor: default; }
+
+.t-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.t-bar label { font-weight: 700; }
+.t-bar select { flex: 1; min-width: 220px; }
+.t-stats { width: 100%; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 15px; color: #5a4630; }
+
+.t-table { width: 100%; border-collapse: collapse; font-size: 16px; }
+.t-table th { text-align: right; font-size: 13px; color: #7a6548; font-weight: 700; padding: 6px 8px; border-bottom: 1px solid #e6d8b5; }
+.t-table td { padding: 10px 8px; border-bottom: 1px solid #f0e6cc; }
+.t-table tr:last-child td { border-bottom: 0; }
+.t-table a { color: #1d4f57; font-weight: 700; text-decoration: none; }
+.t-medal { font-size: 22px; width: 36px; }
+.t-score { font-weight: 800; color: #7a1f3d; }
+.t-time { font-size: 14px; color: #5a4630; text-align: right; }
+
+.t-link { background: none; border: 0; color: #1d4f57; text-decoration: underline; cursor: pointer; font-size: 15px; }
+.t-error { color: #b3342f; font-weight: 700; margin: 0; }
+.t-empty { margin: 0; color: #7a6548; }
+.t-note { margin: 0; font-size: 13px; color: #7a6548; }
+
+@media (max-width: 520px) {
+  .t-table { font-size: 14px; }
+  .t-table th:nth-child(5), .t-table td:nth-child(5) { display: none; }
+}
