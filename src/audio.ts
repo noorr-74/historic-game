@@ -140,7 +140,7 @@ function noise(out: AudioNode, t: number, dur: number, opts: { vol?: number; fre
   s.stop(t + dur + 0.02)
 }
 
-// زعقة محمد علي: تسجيل صوت راجل بيزعق (مجموعة "Male Grunt/Yelling sounds" لـ HaelDB، رخصة CC0)
+// زعقة محمد علي: تسجيل حقيقي بصوت المستخدم (design/audio/anger.mp3)، متقصوص ومن غير الصفارة اللي كانت بعده
 let shoutBuf: AudioBuffer | null = null
 function loadShout(): void {
   fetch(import.meta.env.BASE_URL + "audio/ali-shout.wav")
@@ -154,7 +154,7 @@ function shout(out: AudioNode, t: number): void {
   const s = ctx!.createBufferSource()
   s.buffer = shoutBuf
   // تغيير بسيط في الطبقة كل مرة عشان ما يبقاش نفس الصوت بالظبط
-  s.playbackRate.value = 0.95 + Math.random() * 0.1
+  s.playbackRate.value = 0.97 + Math.random() * 0.06
   const g = ctx!.createGain()
   g.gain.value = 1.1
   s.connect(g).connect(out)
