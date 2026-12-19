@@ -8,7 +8,7 @@ export type Sfx =
 
 const MUTE_KEY = 'hg.muted'
 // (اتعلّوا 17 ديسمبر: المستخدم ما كانش سامع؛ الـ compressor تحت بيمنع التشويش لو الأصوات اتجمعت)
-const MUSIC_VOL = 0.3
+const MUSIC_VOL = 0.6
 const SFX_VOL = 0.9
 
 let ctx: AudioContext | null = null
@@ -66,6 +66,7 @@ export function unlock(): void {
     const d = noiseBuf.getChannelData(0)
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
     loadShout()
+    loadMusic()
   }
   if (ctx.state === 'suspended') void ctx.resume()
 }
@@ -78,7 +79,7 @@ if (import.meta.env.DEV) {
     muted: () => muted,
     gain: () => (ctx ? master.gain.value : -1),
     stop: () => stopMusic(),
-    bgm: () => ({ paused: bgm.paused, time: bgm.currentTime, muted: bgm.muted, vol: bgm.volume, err: bgm.error?.code ?? null, ready: bgm.readyState }),
+    bgm: () => ({ loaded: !!musicBuf, playing: musicOn, loop: musicBuf ? +musicBuf.duration.toFixed(2) : 0 }),
     /** أعلى قيمة للإشارة الخارجة دلوقتي (0 = صمت) */
     level: () => {
       if (!analyser) return -1
@@ -100,7 +101,6 @@ export function setMuted(on: boolean): void {
     // التخزين ممنوع: يفضل الإعداد للجلسة دي بس
   }
   if (ctx) master.gain.setTargetAtTime(on ? 0 : 1, ctx.currentTime, 0.02)
-  syncMusicMute()
 }
 
 // ---------- أدوات بناء الأصوات ----------
@@ -240,35 +240,60 @@ export function play(kind: Sfx): void {
 }
 
 // ---------- الموسيقى ----------
-// تراك "Desert Loop" (iamoneabe، رخصة CC0 من OpenGameArt) شغال على طول من أول لمسة في شاشة البداية لآخر اللعبة.
-const bgm = new Audio(import.meta.env.BASE_URL + "audio/desert_loop.mp3")
-bgm.loop = true
-bgm.preload = "auto"
-const BGM_VOL = 0.7
-bgm.volume = BGM_VOL
-bgm.muted = muted
+// لفة 72 ثانية (40 مازورة) من التراك اللي اختاره المستخدم (design/audio/sound track.mp3، من 2:01.8 لـ 3:13.9)،
+// شغالة على طول من أول لمسة في شاشة البداية لآخر اللعبة. بتتشغّل بـ Web Audio عشان اللفة تتكرر من غير أي فراغ.
+const MUSIC_URL = import.meta.env.BASE_URL + "audio/music-loop.mp3"
+const LOOP_SECONDS = 72.09
+let musicBuf: AudioBuffer | null = null
+let musicLoading = false
+let wantMusic = false
 let musicOn = false
 
+function loadMusic(): void {
+  if (musicLoading || !ctx) return
+  musicLoading = true
+  fetch(MUSIC_URL)
+    .then((r) => r.arrayBuffer())
+    .then((ab) => ctx!.decodeAudioData(ab))
+    .then((b) => {
+      musicBuf = b
+      if (wantMusic) startBgm()
+    })
+    .catch(() => {
+      musicLoading = false
+    })
+}
+
+// الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول: اللفة الحقيقية بتبدأ بعدهم (اتقاس بمطابقة الأصل)
+const LOOP_OFFSET = 1105 / 48000
+
 function startBgm(): void {
+  wantMusic = true
+  if (!ctx) return
+  if (!musicBuf) return loadMusic()
   if (musicOn) return
   musicOn = true
-  void bgm.play().catch(() => { musicOn = false })
+  const s = ctx.createBufferSource()
+  s.buffer = musicBuf
+  const st = LOOP_OFFSET
+  s.loop = true
+  s.loopStart = st
+  s.loopEnd = Math.min(musicBuf.duration, st + LOOP_SECONDS)
+  s.connect(musicBus)
+  s.start(ctx.currentTime + 0.02, st)
 }
-// المتصفح ما بيسمحش بالتشغيل غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل التراك
+// المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى
 for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); startBgm() }, { capture: true })
 
-/** التراك شغال طول الوقت؛ دي بتتأكد إنه شغال بس */
+/** الموسيقى شغالة طول الوقت؛ دي بتتأكد إنها شغالة بس */
 export function startMusic(_stage: number): void {
   startBgm()
 }
-/** التراك ما بيقفش (طلب المستخدم 17 ديسمبر) */
+/** الموسيقى ما بتقفش (طلب المستخدم 17 ديسمبر) */
 export function stopMusic(): void {}
 
 /** يوطّي الموسيقى وقت السؤال عشان الطالب يركّز */
 export function duckMusic(on: boolean): void {
-  bgm.volume = on ? BGM_VOL * 0.35 : BGM_VOL
-}
-
-export function syncMusicMute(): void {
-  bgm.muted = muted
+  if (!ctx) return
+  musicBus.gain.setTargetAtTime(on ? MUSIC_VOL * 0.35 : MUSIC_VOL, ctx.currentTime, 0.15)
 }
