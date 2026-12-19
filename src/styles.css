@@ -177,6 +177,22 @@ body {
   display: grid; place-items: center; padding: 0; box-shadow: 0 3px 10px #0007;
 }
 
+/* زرار الإيقاف المؤقت: فوق على الشمال تحت شريط المرحلة */
+.pause-btn {
+  position: absolute; left: 10px; top: 52px; z-index: 5;
+  width: 44px; height: 44px; border-radius: 12px; border: 2px solid #f6e7bd;
+  background: #1d4f57cc; color: #fff; font-size: 20px; line-height: 1;
+  display: grid; place-items: center; padding: 0; box-shadow: 0 3px 10px #0007;
+}
+.overlay.pause-screen { z-index: 6; background: #000b; gap: 14px; }
+.pause-screen h2 { margin: 0 0 4px; font-size: 30px; }
+.pause-info {
+  display: flex; flex-direction: column; gap: 6px; font-size: 18px; font-weight: 700;
+  background: #fff1; border: 1px solid #f6e7bd55; border-radius: 14px; padding: 12px 22px;
+}
+.pause-screen button { min-width: 220px; }
+.pause-screen .pause-resume { font-size: 26px; padding: 14px 40px; }
+
 /* ---------- لقطة الوصول للقلعة ---------- */
 .win-scene { position: absolute; inset: 0; pointer-events: none; }
 .win-scene.dim::before {

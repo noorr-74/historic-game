@@ -619,6 +619,7 @@ export class Game {
 
   start(): void {
     this.reset()
+    this.paused = false
     this.phase = 'countdown'
     this.countdown = 3
     this.countdownT = 0
@@ -1124,7 +1125,15 @@ export class Game {
 
   // التحكم يشتغل بس والجري شغال: أثناء العد 3-2-1 المستر ما يتحركش يمين ولا شمال ولا ينط ولا يتزحلق
   private canControl(): boolean {
-    return this.phase === 'running'
+    return this.phase === 'running' && !this.paused
+  }
+
+  // ---------- الإيقاف المؤقت ----------
+  // اللعبة كلها بتتجمد مكانها (الشارع والمستر ومحمد علي والمؤقتات)، والصورة تفضل ظاهرة
+  private paused = false
+  setPaused(on: boolean): void {
+    this.paused = on
+    this.jumpBuffer = 0
   }
   private moveLane(dir: number): void {
     if (!this.canControl()) return
@@ -1192,7 +1201,7 @@ export class Game {
   private frame = (now: number): void => {
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
-    this.update(dt)
+    if (!this.paused) this.update(dt)
     this.hideIntroModels()
     this.renderer.render(this.scene, this.camera)
     this.raf = requestAnimationFrame(this.frame)

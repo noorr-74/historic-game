@@ -292,6 +292,59 @@ export default function App() {
     setMutedState(audio.isMuted())
   }, [])
 
+  // ---------- الإيقاف المؤقت ----------
+  // متاح وهو بيجري بس (مش وقت السؤال ولا العد ولا اللقطات). الرجوع بعدّ 3-2-1 عشان الطالب يلحق يركّز.
+  const [paused, setPaused] = useState(false)
+  const [resumeIn, setResumeIn] = useState(0)
+  const canPause = hud.phase === 'running' && !paused && screen === 'none'
+  const pause = useCallback(() => {
+    gameRef.current?.setPaused(true)
+    setPaused(true)
+    setResumeIn(0)
+    audio.duckMusic(true)
+    audio.play('click')
+  }, [])
+  const resume = useCallback(() => {
+    audio.play('click')
+    setResumeIn(3)
+  }, [])
+  const restartFromPause = useCallback(() => {
+    setPaused(false)
+    setResumeIn(0)
+    audio.duckMusic(false)
+    startRound()
+  }, [startRound])
+  useEffect(() => {
+    if (resumeIn <= 0) return
+    audio.play('tick')
+    const id = window.setTimeout(() => {
+      if (resumeIn > 1) return setResumeIn(resumeIn - 1)
+      setResumeIn(0)
+      setPaused(false)
+      gameRef.current?.setPaused(false)
+      audio.duckMusic(false)
+      audio.play('go')
+    }, 1000)
+    return () => window.clearTimeout(id)
+  }, [resumeIn])
+  // لو الطالب خرج من الصفحة (رسالة، تطبيق تاني) أو داس Esc: اللعبة توقف لوحدها
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden && canPause) pause()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'p' && e.key !== 'P') return
+      if (canPause) pause()
+      else if (paused && resumeIn === 0) resume()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [canPause, paused, resumeIn, pause, resume])
+
   // ---------- نهاية الجولة: نحسب الملخص ونسجل النقاط مرة واحدة ----------
   const ended = hud.phase === 'over' || hud.phase === 'complete'
   useEffect(() => {
@@ -488,6 +541,31 @@ export default function App() {
       {screen === 'mistakes' && summary && <Mistakes s={summary} onBack={() => setScreen('none')} />}
       {screen === 'board' && <Board onBack={() => setScreen('none')} />}
       {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
+
+      {canPause && (
+        <button
+          className="pause-btn"
+          aria-label="إيقاف مؤقت"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={pause}
+        >
+          ⏸
+        </button>
+      )}
+
+      {paused && resumeIn === 0 && (
+        <div className="overlay pause-screen" onPointerDown={(e) => e.stopPropagation()}>
+          <h2>⏸ اللعبة واقفة</h2>
+          <div className="pause-info">
+            <div>{STAGES[hud.stage].icon} {STAGES[hud.stage].name}</div>
+            <div>📝 حلّيت {num(hud.answered)} من {num(QUESTION_COUNT)}</div>
+            <div>⭐ النقاط {num(score)}</div>
+          </div>
+          <button className="pause-resume" onClick={resume}>▶ كمّل</button>
+          <button className="secondary" onClick={restartFromPause}>↺ ابدأ من الأول</button>
+        </div>
+      )}
+      {resumeIn > 0 && <div className="countdown">{num(resumeIn)}</div>}
 
       {screen === 'none' && (
         <button
