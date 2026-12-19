@@ -57,19 +57,19 @@ export interface StageTheme {
 }
 export const STAGES: StageTheme[] = [
   {
-    name: 'الصبح', icon: '☀️', from: 0, speed: 1.15, gap: 14, mix: [0.3, 0.35, 0.22, 0.13], fullGap: 2,
+    name: 'الصبح', icon: '☀️', from: 0, speed: 1.15, gap: 14, mix: [0.24, 0.36, 0.25, 0.15], fullGap: 2,
     sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
   },
   {
-    name: 'العصر', icon: '🌤️', from: 4, speed: 1.4, gap: 14, mix: [0.2, 0.3, 0.3, 0.2], fullGap: 1,
+    name: 'العصر', icon: '🌤️', from: 4, speed: 1.4, gap: 13, mix: [0.14, 0.3, 0.34, 0.22], fullGap: 1,
     sky: 0x9cc6e6, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
   },
   {
-    name: 'المغرب', icon: '🌇', from: 8, speed: 1.65, gap: 15, mix: [0.1, 0.25, 0.38, 0.27], fullGap: 1,
+    name: 'المغرب', icon: '🌇', from: 8, speed: 1.65, gap: 14, mix: [0.06, 0.25, 0.41, 0.28], fullGap: 1,
     sky: 0xf0a070, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
   },
   {
-    name: 'الليل', icon: '🌙', from: 14, speed: 1.9, gap: 16, mix: [0.05, 0.2, 0.42, 0.33], fullGap: 0,
+    name: 'الليل', icon: '🌙', from: 14, speed: 1.9, gap: 15, mix: [0.03, 0.2, 0.43, 0.34], fullGap: 0,
     sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
   },
 ]
@@ -132,6 +132,10 @@ const SPEED_PER_QUESTION = 0.03
 // لو صفين كاملين جايين ورا بعض في أقل من الوقت ده، التاني لازم يبقى مظلات (تتزحلق تحتهم بزحلقة واحدة):
 // صندوقين ورا بعض محتاجين قفزتين، والقفزة الواحدة 0.68 ث
 const DOUBLE_CRATE_MIN_SECONDS = 0.62
+// صف العائق الواحد: احتمال يبقى «سلّمة» صندوق ووراه عربية. المسافة بينهم بالوقت مش بالطول
+// (0.29 ث = 5 وحدات في سرعة الصبح) عشان النطة من فوق الصندوق تعدّي العربية في أي سرعة
+const CRATE_CART_CHANCE = 0.3
+const CRATE_CART_SECONDS = 0.29
 // سرعة تبدّل ألوان السماء والإضاءة بين مراحل اليوم (لكل ثانية؛ ~5 ثوانٍ للانتقال)
 const ENV_LERP = 0.7
 const INVULN_SECONDS = 2
@@ -1840,7 +1844,12 @@ export class Game {
     if (roll < pCoins) {
       this.addCoins(lane, z, 5)
     } else if (roll < pCoins + pSingle) {
-      this.addObstacle(pick(), lane, z)
+      if (Math.random() < CRATE_CART_CHANCE) {
+        // «سلّمة»: صندوق ووراه عربية على طول في نفس الحارة. تنزل فوق الصندوق وتنط من فوقه تعدّي العربية
+        // (أو تغيّر الحارة؛ الحارتين التانيين فاضيين)
+        this.addObstacle('crate', lane, z)
+        this.addObstacle('cart', lane, z - Math.max(5, this.runSpeed() * CRATE_CART_SECONDS))
+      } else this.addObstacle(pick(), lane, z)
       this.addCoins((lane + 1 + Math.floor(Math.random() * 2)) % 3, z, 4)
     } else if (roll < pCoins + pSingle + pPair) {
       for (let l = 0; l < 3; l++) if (l !== lane) this.addObstacle(pick(), l, z)
