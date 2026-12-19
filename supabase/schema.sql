@@ -136,14 +136,28 @@ begin
   return hg_account_json(s);
 end $$;
 
-create or replace function hg_register(p_phone text, p_name text) returns jsonb
+-- p_icon = معرّف الأيقونة (src/content/icons.ts)
+drop function if exists hg_register(text, text);
+create or replace function hg_register(p_phone text, p_name text, p_icon text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare s students;
 begin
   if trim(p_phone) !~ '^01[0125][0-9]{8}$' then raise exception 'bad_phone'; end if;
   if char_length(trim(p_name)) not between 2 and 20 then raise exception 'bad_name'; end if;
-  insert into students (phone, name) values (trim(p_phone), trim(p_name)) on conflict (phone) do nothing;
+  if p_icon is not null and p_icon !~ '^[a-z-]{2,30}$' then raise exception 'bad_icon'; end if;
+  insert into students (phone, name, icon) values (trim(p_phone), trim(p_name), p_icon) on conflict (phone) do nothing;
   select * into s from students where phone = trim(p_phone);
+  return hg_account_json(s);
+end $$;
+
+-- تغيير الأيقونة بعد التسجيل
+create or replace function hg_set_icon(p_token uuid, p_icon text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if p_icon !~ '^[a-z-]{2,30}$' then raise exception 'bad_icon'; end if;
+  update students set icon = p_icon where token = p_token returning * into s;
+  if not found then raise exception 'no_account'; end if;
   return hg_account_json(s);
 end $$;
 
@@ -360,7 +374,8 @@ revoke all on all tables in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function
   hg_login(text),
-  hg_register(text, text),
+  hg_register(text, text, text),
+  hg_set_icon(uuid, text),
   hg_me(uuid),
   hg_start_round(uuid, text),
   hg_show(uuid, uuid, int),

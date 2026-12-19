@@ -365,3 +365,23 @@ body {
 /* الإجابة اتبعتت ومستنية السيرفر */
 .quiz-answers button.waiting { background: #f2d58a; border-color: #c9a227; animation: hg-wait 0.6s ease-in-out infinite alternate; }
 @keyframes hg-wait { from { filter: brightness(1); } to { filter: brightness(0.9); } }
+
+/* ---------- أيقونات الشخصيات ---------- */
+.avatar-img { object-fit: cover; background: #fff; padding: 0; }
+.overlay button.avatar-btn { background: none; padding: 0; border-radius: 50%; line-height: 0; }
+.icon-picker { width: 100%; }
+.icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.overlay button.icon-opt {
+  padding: 0; background: none; border-radius: 50%; line-height: 0; aspect-ratio: 1;
+  border: 3px solid transparent; transition: transform 0.12s;
+}
+.icon-opt img { width: 100%; height: 100%; border-radius: 50%; display: block; }
+.overlay button.icon-opt.on { border-color: #ffe27a; transform: scale(1.12); box-shadow: 0 0 0 2px #f2b429, 0 4px 12px #0008; }
+.icon-name { margin-top: 4px; font-size: 15px; font-weight: 800; color: #ffe27a; min-height: 1.3em; }
+.pick-label { font-size: 16px; font-weight: 800; margin-top: 4px; }
+.overlay.icon-modal { z-index: 7; background: #000d; }
+.overlay.icon-modal h2 { margin: 0; }
+.overlay.icon-modal .icon-picker { width: min(360px, 92vw); }
+.overlay.icon-modal .icon-grid { grid-template-columns: repeat(4, 1fr); gap: 12px; }
+/* التسجيل أول مرة: الفورم أطول، فنغمّق الخلفية عشان الكلام يبان فوق الصورة */
+.overlay.ready:has(.icon-grid) { background: linear-gradient(to bottom, #0000 0%, #000a 25%, #000d 100%); }

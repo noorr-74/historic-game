@@ -160,7 +160,7 @@ export async function login(phone: string): Promise<Account | null> {
   if (!online) {
     const local = localStorage.getItem('hg.local.name')
     if (!local) return null
-    save({ token: 'local', name: local, icon: null, best: progress.bestScore() })
+    save({ token: 'local', name: local, icon: localStorage.getItem('hg.local.icon'), best: progress.bestScore() })
     return account()
   }
   const r = await rpc<AccountRow | null>('hg_login', { p_phone: phone })
@@ -169,13 +169,26 @@ export async function login(phone: string): Promise<Account | null> {
   return account()
 }
 
-export async function register(phone: string, name: string): Promise<Account> {
+export async function register(phone: string, name: string, icon: string): Promise<Account> {
   if (!online) {
     localStorage.setItem('hg.local.name', name.trim())
-    save({ token: 'local', name: name.trim(), icon: null, best: progress.bestScore() })
+    localStorage.setItem('hg.local.icon', icon)
+    save({ token: 'local', name: name.trim(), icon, best: progress.bestScore() })
     return account()!
   }
-  const r = await rpc<AccountRow>('hg_register', { p_phone: phone, p_name: name.trim() })
+  const r = await rpc<AccountRow>('hg_register', { p_phone: phone, p_name: name.trim(), p_icon: icon })
+  save(fromRow(r))
+  return account()!
+}
+
+export async function setIcon(icon: string): Promise<Account> {
+  if (!stored) throw new Error('no_account')
+  if (!online) {
+    localStorage.setItem('hg.local.icon', icon)
+    save({ ...stored, icon })
+    return account()!
+  }
+  const r = await rpc<AccountRow>('hg_set_icon', { p_token: stored.token, p_icon: icon })
   save(fromRow(r))
   return account()!
 }
@@ -258,7 +271,12 @@ export async function board(): Promise<BoardResult> {
     const list = progress.leaderboard()
     const meIdx = list.findIndex((e) => e.me)
     return {
-      top: list.slice(0, 13).map((e) => ({ name: e.me ? (stored?.name ?? 'أنت') : e.name, icon: null, score: e.score, me: !!e.me })),
+      top: list.slice(0, 13).map((e) => ({
+        name: e.me ? (stored?.name ?? 'أنت') : e.name,
+        icon: e.me ? (stored?.icon ?? null) : null,
+        score: e.score,
+        me: !!e.me,
+      })),
       me: meIdx >= 0 ? { rank: meIdx + 1, score: list[meIdx].score } : null,
     }
   }

@@ -10,6 +10,7 @@ import {
   type RewardKind,
 } from './game/Game'
 import { UNIT } from './content/questions'
+import { ICONS, iconUrl, isIcon } from './content/icons'
 import * as progress from './progress'
 import * as backend from './backend'
 import type { Account, BoardResult, RoundQuestion } from './backend'
@@ -134,6 +135,8 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('none')
   const [acct, setAcct] = useState<Account | null>(() => backend.account())
   const [starting, setStarting] = useState(false)
+  // اختيار/تغيير الأيقونة من شاشة البداية
+  const [pickIcon, setPickIcon] = useState(false)
   const [startError, setStartError] = useState('')
   // بعد شاشة التشويق نكمل للزرار اللي داسه
   const afterTeaser = useRef<(() => void) | null>(null)
@@ -589,6 +592,9 @@ export default function App() {
           {acct ? (
             <>
               <p className="hello-line">
+                <button className="avatar-btn" aria-label="غيّر شخصيتك" onClick={() => setPickIcon(true)}>
+                  <Avatar name={acct.name} icon={acct.icon} size={42} />
+                </button>
                 أهلًا يا {acct.name}
                 <button
                   className="link-btn"
@@ -629,6 +635,22 @@ export default function App() {
       {screen === 'board' && <Board onBack={() => setScreen('none')} />}
       {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
       {startError && <div className="net-toast">{startError}</div>}
+      {pickIcon && acct && hud.phase === 'ready' && (
+        <div className="overlay icon-modal" onPointerDown={(e) => e.stopPropagation()}>
+          <h2>اختار شخصيتك</h2>
+          <IconPicker
+            value={acct.icon}
+            onPick={(id) => {
+              setPickIcon(false)
+              setAcct({ ...acct, icon: id })
+              backend.setIcon(id).then(setAcct, (e: unknown) => console.warn('set icon failed', e))
+            }}
+          />
+          <button className="secondary" onClick={() => setPickIcon(false)}>
+            رجوع
+          </button>
+        </div>
+      )}
 
       {canPause && (
         <button
@@ -789,9 +811,12 @@ function Mistakes(props: { s: Summary; onBack(): void }) {
 
 // ---------- الترتيب ----------
 const AVATAR_COLORS = ['#7a1f3d', '#1d4f57', '#b5651d', '#4a5d23', '#5b3a87', '#2f6690']
-function Avatar(props: { name: string; size?: number }) {
+function Avatar(props: { name: string; icon?: string | null; size?: number }) {
   const c = AVATAR_COLORS[[...props.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AVATAR_COLORS.length]
   const size = props.size ?? 34
+  if (isIcon(props.icon)) {
+    return <img className="avatar avatar-img" src={iconUrl(props.icon)} alt="" style={{ width: size, height: size }} />
+  }
   return (
     <span className="avatar" style={{ background: c, width: size, height: size, fontSize: size * 0.48 }}>
       {[...props.name][0]}
@@ -840,7 +865,7 @@ function Board(props: { onBack(): void }) {
                 e ? (
                   <div key={e.name + i} className={'pod pod-' + (i === 1 ? 1 : i === 0 ? 2 : 3) + (e.me ? ' me' : '')}>
                     <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
-                    <Avatar name={e.name} size={i === 1 ? 54 : 44} />
+                    <Avatar name={e.name} icon={e.icon} size={i === 1 ? 54 : 44} />
                     <div className="pname">{e.name}</div>
                     <div className="pscore">{num(e.score)}</div>
                     <div className="block" />
@@ -854,7 +879,7 @@ function Board(props: { onBack(): void }) {
               {rest.map((e, i) => (
                 <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
                   <span className="rk">{num(i + 4)}</span>
-                  <Avatar name={e.name} />
+                  <Avatar name={e.name} icon={e.icon} />
                   <span className="nm">{e.name}</span>
                   <span className="sc">{num(e.score)}</span>
                 </div>
@@ -868,7 +893,7 @@ function Board(props: { onBack(): void }) {
           {data.me ? (
             <>
               <span className="rk">{num(data.me.rank)}</span>
-              <Avatar name={backend.account()?.name ?? 'أنت'} />
+              <Avatar name={backend.account()?.name ?? 'أنت'} icon={backend.account()?.icon} />
               <span className="nm">ترتيبك</span>
               <span className="sc">{num(data.me.score)}</span>
             </>
@@ -886,6 +911,7 @@ function Board(props: { onBack(): void }) {
 function Login(props: { onDone(a: Account): void }) {
   const [phone, setPhone] = useState('')
   const [name, setName] = useState('')
+  const [icon, setIcon] = useState<string | null>(null)
   const [step, setStep] = useState<'phone' | 'name'>('phone')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -909,10 +935,11 @@ function Login(props: { onDone(a: Account): void }) {
   const submitName = async (): Promise<void> => {
     const n = name.trim()
     if (n.length < 2 || n.length > 20) return setError('الاسم من 2 لـ 20 حرف')
+    if (!icon) return setError('اختار شخصيتك')
     setError('')
     setBusy(true)
     try {
-      props.onDone(await backend.register(p, n))
+      props.onDone(await backend.register(p, n, icon))
     } catch (e) {
       console.warn('register failed', e)
       setError('النت فاصل.. جرّب تاني')
@@ -957,6 +984,14 @@ function Login(props: { onDone(a: Account): void }) {
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
+          <div className="pick-label">اختار شخصيتك</div>
+          <IconPicker
+            value={icon}
+            onPick={(id) => {
+              setIcon(id)
+              setError('')
+            }}
+          />
           <button type="button" className="link-btn" onClick={() => setStep('phone')}>
             غيّر الرقم (<span dir="ltr">{p}</span>)
           </button>
@@ -967,6 +1002,29 @@ function Login(props: { onDone(a: Account): void }) {
         {busy ? 'لحظة…' : step === 'phone' ? 'دخول' : 'يلا نلعب'}
       </button>
     </form>
+  )
+}
+
+// شبكة أيقونات الشخصيات التاريخية
+function IconPicker(props: { value: string | null; onPick(id: string): void }) {
+  const picked = ICONS.find((i) => i.id === props.value)
+  return (
+    <div className="icon-picker">
+      <div className="icon-grid">
+        {ICONS.map((i) => (
+          <button
+            type="button"
+            key={i.id}
+            className={'icon-opt' + (i.id === props.value ? ' on' : '')}
+            aria-label={i.name}
+            onClick={() => props.onPick(i.id)}
+          >
+            <img src={iconUrl(i.id)} alt="" />
+          </button>
+        ))}
+      </div>
+      <div className="icon-name">{picked ? picked.name : '\u00a0'}</div>
+    </div>
   )
 }
 
