@@ -269,15 +269,12 @@ export function play(kind: Sfx): void {
 }
 
 // ---------- الموسيقى ----------
-// تراكين، الاتنين لفات بتتكرر من غير أي فراغ (Web Audio، مش عنصر Audio عشان الـ MP3 بيعمل فراغ):
-// - menu: شاشة البداية (design/audio/new sound.mp3 من 0:16.1 لـ 0:56.1، 20 مازورة). بيقف مع ضغطة ابدأ.
-// - game: من بعد صفارة الانطلاق لآخر الجولة (design/audio/sound track.mp3 من 2:01.8 لـ 3:13.9، 40 مازورة).
-// العد 3-2-1 من غير موسيقى، وبعده صفارة وبعدها تراك اللعب على طول.
+// تراك واحد (design/audio/new sound.mp3): لفة 48 ثانية من 0:16.1 لـ 1:04.1 (24 مازورة؛ الأغنية بتعيد نفسها بالظبط عند 1:04.1).
+// بيتكرر من غير أي فراغ (Web Audio، مش عنصر Audio عشان الـ MP3 بيعمل فراغ).
+// شاشة البداية: شغال من أول لمسة، وبيقف مع ضغطة ابدأ. العد 3-2-1 من غير موسيقى، وبعده صفارة، وبعدها يرجع من أوله لآخر الجولة.
 type Track = "menu" | "game"
-const TRACKS: Record<Track, { url: string; len: number }> = {
-  menu: { url: "audio/menu-loop.mp3", len: 40.0 },
-  game: { url: "audio/music-loop.mp3", len: 72.09 },
-}
+const LOOP = { url: "audio/music-loop.mp3", len: 48.0 }
+const TRACKS: Record<Track, { url: string; len: number }> = { menu: LOOP, game: LOOP }
 // الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول: اللفة الحقيقية بتبدأ بعدهم (اتقاس بمطابقة الأصل)
 const LOOP_OFFSET = 1105 / 48000
 const bufs: Partial<Record<Track, AudioBuffer>> = {}
