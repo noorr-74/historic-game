@@ -1,8 +1,8 @@
 /* خط عنوان البداية: Gulzar نستعليق مايل (SIL OFL، الرخصة في public/assets/fonts/Gulzar-OFL.txt).
-   الملف متقصقص على حروف «العب مع المهيب» بس؛ لو الجملة اتغيرت لازم يتعمل تاني */
+   الملف متقصقص على الحروف العربي والأرقام بس (~150KB) عشان أي عنوان وحدة جديدة يشتغل */
 @font-face {
   font-family: "Gulzar";
-  src: url("/assets/fonts/gulzar-title.woff2") format("woff2");
+  src: url("/assets/fonts/gulzar-ar.woff2") format("woff2");
   font-display: swap;
 }
 * { box-sizing: border-box; }
@@ -91,7 +91,12 @@ body {
   text-shadow: 0 3px 0 #1d4f57, 0 0 14px #0009;
 }
 .overlay p { margin: 0 0 8px; font-size: 18px; opacity: 0.9; }
-.overlay .unit-line { font-size: 15px; margin: 0; line-height: 1.6; }
+.overlay .unit-line {
+  font-family: "Gulzar", "Segoe UI", Tahoma, sans-serif; font-weight: 400;
+  font-size: 20px; margin: 0 0 4px; line-height: 2; color: #fff;
+  -webkit-text-stroke: 0.9px #fff; paint-order: stroke fill; word-spacing: -0.06em;
+  text-shadow: 0 2px 0 #1d4f57, 0 0 10px #000a;
+}
 .overlay .best-line { font-size: 15px; margin: 0; color: #ffe27a; font-weight: 800; }
 .overlay button:disabled { opacity: 0.6; }
 .overlay button {
