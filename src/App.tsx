@@ -362,6 +362,17 @@ export default function App() {
     audio.play('click')
     setResumeIn(3)
   }, [])
+  // الرجوع لصفحة البداية: الجولة اللي ما خلصتش ما بتتحسبش
+  const goHome = useCallback(() => {
+    audio.play('click')
+    setPaused(false)
+    setResumeIn(0)
+    setShown(null)
+    setFeedback(null)
+    setSummary(null)
+    setScreen('none')
+    gameRef.current?.toMenu()
+  }, [])
   const restartFromPause = useCallback(() => {
     setPaused(false)
     setResumeIn(0)
@@ -627,6 +638,7 @@ export default function App() {
           onAgain={() => fromCard(() => void startRound())}
           onMistakes={() => fromCard(() => setScreen('mistakes'))}
           onBoard={() => fromCard(() => setScreen('board'))}
+          onHome={() => fromCard(goHome)}
         />
       )}
 
@@ -671,6 +683,7 @@ export default function App() {
           </div>
           <button className="pause-resume" onClick={resume}>▶ كمّل</button>
           <button className="secondary" onClick={restartFromPause}>↺ ابدأ من الأول</button>
+          <button className="secondary" onClick={goHome}>🏠 الصفحة الرئيسية</button>
         </div>
       )}
       {resumeIn > 0 && <div className="countdown">{num(resumeIn)}</div>}
@@ -721,7 +734,7 @@ export default function App() {
 }
 
 // ---------- كارت النتيجة ----------
-function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; onBoard(): void }) {
+function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; onBoard(): void; onHome(): void }) {
   const { s } = props
   const v = verdict(s.won, s.correct)
   const remaining = QUESTION_COUNT - s.answered
@@ -771,6 +784,9 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
           <button onClick={props.onMistakes}>غلطاتك</button>
           <button onClick={props.onBoard}>الترتيب</button>
         </div>
+        <button className="home-btn" onClick={props.onHome}>
+          🏠 الصفحة الرئيسية
+        </button>
         <div className="coming-soon">🔒 الوحدة التانية.. يوم السبت</div>
       </div>
     </div>

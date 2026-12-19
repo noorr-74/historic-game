@@ -616,6 +616,13 @@ export class Game {
     this.renderer.domElement.remove()
   }
 
+  /** الرجوع لشاشة البداية (من كارت النتيجة أو من الإيقاف) */
+  toMenu(): void {
+    this.reset()
+    this.paused = false
+    this.emit(true)
+  }
+
   start(): void {
     this.reset()
     this.paused = false

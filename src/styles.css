@@ -265,6 +265,7 @@ body {
 .result-card button.primary { width: 100%; background: #f2b429; border-color: #c58d10; color: #3a2400; font-size: 21px; padding: 11px; }
 .card-row { display: flex; gap: 8px; margin-top: 8px; }
 .card-row button { flex: 1; }
+.result-card button.home-btn { width: 100%; margin-top: 8px; background: none; border-color: transparent; color: #1d4f57; text-decoration: underline; text-underline-offset: 3px; }
 .coming-soon { margin-top: 12px; font-size: 14px; font-weight: 800; color: #7a1f3d; opacity: 0.85; }
 
 /* ---------- صفحات الغلطات والترتيب ---------- */
