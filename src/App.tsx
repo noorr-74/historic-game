@@ -195,6 +195,8 @@ export default function App() {
   const startRound = useCallback(() => {
     // الصوت لازم يتفتح من جوه ضغطة المستخدم
     audio.unlock()
+    // العد 3-2-1 من غير موسيقى
+    audio.stopMusic()
     audio.play('click')
     roundRef.current = progress.pickRound()
     answersRef.current = []
@@ -263,6 +265,8 @@ export default function App() {
   useEffect(() => {
     if (hud.phase === 'countdown' && hud.countdown > 0) audio.play('tick')
   }, [hud.phase, hud.countdown])
+  // موسيقى شاشة البداية: بتشتغل مع أول لمسة في أي حتة
+  useEffect(() => audio.menuMusic(), [])
   const prevPhase = useRef(hud.phase)
   useEffect(() => {
     const p = hud.phase
@@ -270,15 +274,15 @@ export default function App() {
     if (p === prev) return
     prevPhase.current = p
     if (p === 'running') {
-      if (prev === 'countdown') audio.play('go')
-      audio.startMusic(hud.stage)
+      // بعد العد: صفارة، وبعدها تراك اللعب على طول
+      if (prev === 'countdown') {
+        audio.play('go')
+        audio.startMusic(hud.stage, 0.45)
+      } else audio.startMusic(hud.stage)
     }
     audio.duckMusic(p === 'question')
-    if (p === 'finish') {
-      audio.stopMusic()
-      audio.play('win')
-    }
-    if (p === 'over' || p === 'complete' || p === 'ready') audio.stopMusic()
+    if (p === 'finish') audio.play('win')
+    if (p === 'ready') audio.menuMusic()
   }, [hud.phase, hud.stage])
   // الموسيقى بتسرع شوية مع كل مرحلة (startMusic وهي شغالة بتغيّر السرعة بس)
   useEffect(() => {
@@ -412,7 +416,7 @@ export default function App() {
   useEffect(() => {
     if (catching && !wasCatching.current) {
       setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
-      audio.stopMusic()
+      audio.duckMusic(true)
       audio.play('caught')
     }
     wasCatching.current = catching

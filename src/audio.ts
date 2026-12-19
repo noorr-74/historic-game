@@ -80,7 +80,7 @@ if (import.meta.env.DEV) {
     muted: () => muted,
     gain: () => (ctx ? master.gain.value : -1),
     stop: () => stopMusic(),
-    bgm: () => ({ loaded: !!musicBuf, playing: musicOn, loop: musicBuf ? +musicBuf.duration.toFixed(2) : 0 }),
+    bgm: () => ({ wanted, playing: current?.track ?? null, loaded: Object.keys(bufs) }),
     /** أعلى قيمة للإشارة الخارجة دلوقتي (0 = صمت) */
     level: () => {
       if (!analyser) return -1
@@ -164,7 +164,7 @@ function shout(out: AudioNode, t: number): void {
 
 // مؤثرات مسجلة جابها المستخدم (design/audio): "بوب" لما يخبط في أيقونة السؤال، و"هيت" لما يخبط في عائق ويقع.
 // اتشال منهم السكوت اللي في الأول عشان يطلعوا على طول. لو لسه ما اتحمّلوش، بيشتغل الصوت المتولّد مكانهم.
-const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav" } as const
+const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav", whistle: "audio/whistle.wav" } as const
 const samples: Partial<Record<keyof typeof SAMPLE_FILES, AudioBuffer>> = {}
 function loadSamples(): void {
   for (const [k, file] of Object.entries(SAMPLE_FILES) as [keyof typeof SAMPLE_FILES, string][]) {
@@ -241,6 +241,7 @@ export function play(kind: Sfx): void {
       tone(o, t, 660, 0.12, { type: 'triangle', vol: 0.4 })
       break
     case 'go':
+      if (sample('whistle', o, t, 0.9)) break
       tone(o, t, 990, 0.3, { type: 'triangle', vol: 0.45 })
       break
     case 'reward':
@@ -268,59 +269,93 @@ export function play(kind: Sfx): void {
 }
 
 // ---------- الموسيقى ----------
-// لفة 72 ثانية (40 مازورة) من التراك اللي اختاره المستخدم (design/audio/sound track.mp3، من 2:01.8 لـ 3:13.9)،
-// شغالة على طول من أول لمسة في شاشة البداية لآخر اللعبة. بتتشغّل بـ Web Audio عشان اللفة تتكرر من غير أي فراغ.
-const MUSIC_URL = import.meta.env.BASE_URL + "audio/music-loop.mp3"
-const LOOP_SECONDS = 72.09
-let musicBuf: AudioBuffer | null = null
-let musicLoading = false
-let wantMusic = false
+// تراكين، الاتنين لفات بتتكرر من غير أي فراغ (Web Audio، مش عنصر Audio عشان الـ MP3 بيعمل فراغ):
+// - menu: شاشة البداية (design/audio/new sound.mp3 من 0:16.1 لـ 0:56.1، 20 مازورة). بيقف مع ضغطة ابدأ.
+// - game: من بعد صفارة الانطلاق لآخر الجولة (design/audio/sound track.mp3 من 2:01.8 لـ 3:13.9، 40 مازورة).
+// العد 3-2-1 من غير موسيقى، وبعده صفارة وبعدها تراك اللعب على طول.
+type Track = "menu" | "game"
+const TRACKS: Record<Track, { url: string; len: number }> = {
+  menu: { url: "audio/menu-loop.mp3", len: 40.0 },
+  game: { url: "audio/music-loop.mp3", len: 72.09 },
+}
+// الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول: اللفة الحقيقية بتبدأ بعدهم (اتقاس بمطابقة الأصل)
+const LOOP_OFFSET = 1105 / 48000
+const bufs: Partial<Record<Track, AudioBuffer>> = {}
+const loading: Partial<Record<Track, boolean>> = {}
+let wanted: Track | null = null
+let wantedDelay = 0
+let current: { track: Track; src: AudioBufferSourceNode; out: GainNode } | null = null
 let musicOn = false
 
 function loadMusic(): void {
-  if (musicLoading || !ctx) return
-  musicLoading = true
-  fetch(MUSIC_URL)
-    .then((r) => r.arrayBuffer())
-    .then((ab) => ctx!.decodeAudioData(ab))
-    .then((b) => {
-      musicBuf = b
-      if (wantMusic) startBgm()
-    })
-    .catch(() => {
-      musicLoading = false
-    })
-}
-
-// الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول: اللفة الحقيقية بتبدأ بعدهم (اتقاس بمطابقة الأصل)
-const LOOP_OFFSET = 1105 / 48000
-
-function startBgm(): void {
-  wantMusic = true
   if (!ctx) return
-  if (!musicBuf) return loadMusic()
-  if (musicOn) return
+  for (const k of Object.keys(TRACKS) as Track[]) {
+    if (loading[k]) continue
+    loading[k] = true
+    fetch(import.meta.env.BASE_URL + TRACKS[k].url)
+      .then((r) => r.arrayBuffer())
+      .then((ab) => ctx!.decodeAudioData(ab))
+      .then((b) => {
+        bufs[k] = b
+        if (wanted === k) applyMusic()
+      })
+      .catch(() => {
+        loading[k] = false
+      })
+  }
+}
+
+function fadeOutCurrent(): void {
+  if (!current || !ctx) return
+  const { src, out } = current
+  out.gain.setTargetAtTime(0, ctx.currentTime, 0.08)
+  src.stop(ctx.currentTime + 0.6)
+  current = null
+  musicOn = false
+}
+
+function applyMusic(): void {
+  if (!ctx) return
+  if (current && current.track === wanted) return
+  fadeOutCurrent()
+  if (!wanted) return
+  const b = bufs[wanted]
+  if (!b) return loadMusic()
+  const src = ctx.createBufferSource()
+  src.buffer = b
+  src.loop = true
+  src.loopStart = LOOP_OFFSET
+  src.loopEnd = Math.min(b.duration, LOOP_OFFSET + TRACKS[wanted].len)
+  const out = ctx.createGain()
+  src.connect(out).connect(musicBus)
+  src.start(ctx.currentTime + 0.02 + wantedDelay, LOOP_OFFSET)
+  wantedDelay = 0
+  current = { track: wanted, src, out }
   musicOn = true
-  const s = ctx.createBufferSource()
-  s.buffer = musicBuf
-  const st = LOOP_OFFSET
-  s.loop = true
-  s.loopStart = st
-  s.loopEnd = Math.min(musicBuf.duration, st + LOOP_SECONDS)
-  s.connect(musicBus)
-  s.start(ctx.currentTime + 0.02, st)
 }
-// المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى
-for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); startBgm() }, { capture: true })
-
-/** الموسيقى شغالة طول الوقت؛ دي بتتأكد إنها شغالة بس */
-export function startMusic(_stage: number): void {
-  startBgm()
+function want(t: Track | null, delay = 0): void {
+  if (wanted === t && current?.track === t) return
+  wanted = t
+  wantedDelay = delay
+  applyMusic()
 }
-/** الموسيقى ما بتقفش (طلب المستخدم 17 ديسمبر) */
-export function stopMusic(): void {}
+// المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى المطلوبة
+for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); applyMusic() }, { capture: true })
 
-/** يوطّي الموسيقى وقت السؤال عشان الطالب يركّز */
+/** موسيقى شاشة البداية */
+export function menuMusic(): void {
+  want("menu")
+}
+/** تراك اللعب (لو شغال بالفعل ما بيتغيّرش). delay بالثواني: عشان يبدأ بعد الصفارة */
+export function startMusic(_stage: number, delay = 0): void {
+  want("game", delay)
+}
+/** يوقف أي موسيقى (مع ضغطة ابدأ: العد من غير موسيقى) */
+export function stopMusic(): void {
+  want(null)
+}
+
+/** يوطّي الموسيقى (وقت السؤال، والإيقاف، ولقطة الإمساك) */
 export function duckMusic(on: boolean): void {
   if (!ctx) return
   musicBus.gain.setTargetAtTime(on ? MUSIC_VOL * 0.35 : MUSIC_VOL, ctx.currentTime, 0.15)
