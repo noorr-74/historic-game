@@ -557,7 +557,6 @@ export default function App() {
         <div className="overlay pause-screen" onPointerDown={(e) => e.stopPropagation()}>
           <h2>⏸ اللعبة واقفة</h2>
           <div className="pause-info">
-            <div>{STAGES[hud.stage].icon} {STAGES[hud.stage].name}</div>
             <div>📝 حلّيت {num(hud.answered)} من {num(QUESTION_COUNT)}</div>
             <div>⭐ النقاط {num(score)}</div>
           </div>
