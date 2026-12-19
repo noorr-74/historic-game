@@ -53,9 +53,6 @@ export function unlock(): void {
       comp.connect(analyser)
     }
     // لو الصفحة رجعت بعد ما الطالب خرج منها، أو الصوت اتوقف لأي سبب: أي لمسة ترجّعه
-    window.addEventListener('pointerdown', () => {
-      if (ctx && ctx.state !== 'running') void ctx.resume()
-    })
     sfxBus = ctx.createGain()
     sfxBus.gain.value = SFX_VOL
     sfxBus.connect(master)
@@ -69,7 +66,8 @@ export function unlock(): void {
     loadSamples()
     loadMusic()
   }
-  if (ctx.state === 'suspended') void ctx.resume()
+  // suspended أو interrupted (الأيفون بعد مكالمة مثلًا): أي لمسة ترجّعه
+  if (ctx.state !== 'running' && !document.hidden) void ctx.resume()
 }
 
 // أداة فحص في وضع التطوير بس
@@ -343,8 +341,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) void ctx.suspend()
   else void ctx.resume()
 })
-// المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى المطلوبة
-for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => { unlock(); applyMusic() }, { capture: true })
+// المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى المطلوبة.
+// على الموبايل اللمسة بتتحسب «إذن بالصوت» لما الصباع يترفع (pointerup/touchend/click) مش أول ما يلمس
+// (pointerdown)، فلو سمعنا pointerdown بس الصوت كان بيفضل واقف لحد ما حد يدوس زرار الكتم.
+// نفس السمّاعات بترجّع الصوت لو اتوقف لأي سبب.
+for (const ev of ["pointerdown", "pointerup", "touchend", "click", "keydown"])
+  window.addEventListener(ev, () => { unlock(); applyMusic() }, { capture: true, passive: true })
 
 /** موسيقى شاشة البداية */
 export function menuMusic(): void {
