@@ -14,8 +14,8 @@ export interface ShopItem {
 }
 
 export const SLOTS: Array<{ slot: Slot; title: string; hint: string }> = [
-  { slot: 'fez', title: 'طربوش المستر', hint: 'بيلبسه وهو بيجري' },
-  { slot: 'trail', title: 'أثر وراه', hint: 'بيطلع ورا رجليه وهو بيجري' },
+  { slot: 'fez', title: 'طربوش المستر', hint: '' },
+  { slot: 'trail', title: 'أثر وراه', hint: '' },
   { slot: 'frame', title: 'إطار صورتك', hint: '' },
 ]
 
