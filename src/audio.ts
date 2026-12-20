@@ -3,7 +3,7 @@
 // المتصفح ما يسمحش بالصوت غير بعد لمسة من المستخدم، فـ unlock() تتنادى من زرار ابدأ.
 
 export type Sfx =
-  | 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump'
+  | 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump' | 'bell'
   | 'question' | 'correct' | 'wrong' | 'tick' | 'go' | 'reward' | 'stage' | 'win' | 'caught' | 'click'
 
 const MUTE_KEY = 'hg.muted'
@@ -224,6 +224,14 @@ export function play(kind: Sfx): void {
       // محمد علي بيزعق وراه، والموسيقى بتوطى ثانية عشان الزعقة تبان
       shout(o, t + 0.08)
       dipMusic(t, 1.0)
+      break
+    case 'bell':
+      // جرس الحنطور «تن تن»: نغمتين معدن بصدى قصير
+      ;[0, 0.22].forEach((d) => {
+        tone(o, t + d, 1320, 0.45, { type: 'sine', vol: 0.3 })
+        tone(o, t + d, 2640, 0.25, { type: 'sine', vol: 0.12 })
+        tone(o, t + d, 3960, 0.12, { type: 'sine', vol: 0.06 })
+      })
       break
     case 'question':
       if (sample('pop', o, t, 1)) break

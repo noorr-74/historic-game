@@ -101,7 +101,7 @@ export interface GameCallbacks {
   /** مؤثرات صوتية للأحداث اللي جوه اللعبة نفسها */
   onSound?(kind: SoundKind): void
 }
-export type SoundKind = 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump'
+export type SoundKind = 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump' | 'bell'
 
 export const MAGNET_SECONDS = 10
 export const SHIELD_SECONDS = 10
@@ -136,6 +136,18 @@ const DOUBLE_CRATE_MIN_SECONDS = 0.62
 // (0.29 ث = 5 وحدات في سرعة الصبح) عشان النطة من فوق الصندوق تعدّي العربية في أي سرعة
 const CRATE_CART_CHANCE = 0.3
 const CRATE_CART_SECONDS = 0.29
+// أشكال مركبة (من العصر): بتاخد مكان كذا صف ورا بعض
+const PATTERN_CHANCE = 0.18
+// زقزاق: 3 صفوف ورا بعض، كل صف فيه حارة فاضية واحدة بتتنقل شمال/يمين، والفاصل بينهم بالوقت
+const ZIGZAG_SECONDS = 0.75
+// تحت وفوق: مظلات بعرض الشارع وبعدها صناديق بعرض الشارع (تتزحلق وتنط ورا بعض)
+const UNDER_OVER_SECONDS = 0.75
+// الحنطور: جاي عكس المستر في حارة فاضية، أسرع من الشارع بالمقدار ده، والجرس بيضرب قبل ما يوصل بالوقت ده
+const HANTOUR_CHANCE = 0.12
+const HANTOUR_EXTRA_SPEED = 9
+const HANTOUR_BELL_SECONDS = 1.3
+// رسمة الحنطور (أمر 018 من شات): لحد ما توصل بيتعرض شكل مؤقت
+const HANTOUR_FRAMES: string[] = []
 // سرعة تبدّل ألوان السماء والإضاءة بين مراحل اليوم (لكل ثانية؛ ~5 ثوانٍ للانتقال)
 const ENV_LERP = 0.7
 const INVULN_SECONDS = 2
@@ -166,12 +178,16 @@ const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
-type ObstacleKind = 'crate' | 'barrier' | 'cart'
+type ObstacleKind = 'crate' | 'barrier' | 'cart' | 'hantour'
 
 interface Obstacle {
   kind: ObstacleKind
   mesh: THREE.Object3D
   depth: number
+  /** سرعة زيادة ناحية المستر (الحنطور جاي عكسه) */
+  vz?: number
+  /** الجرس اتضرب خلاص */
+  belled?: boolean
 }
 interface Coin {
   mesh: THREE.Object3D
@@ -188,18 +204,18 @@ interface QuestionIcon {
   missed: boolean
 }
 
-const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6 }
+const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6, hantour: 2.0 }
 // ارتفاع العائق الذي يجب القفز فوقه (cart/crate)، وهو نفسه سطح الوقوف فوقه: مقاس من حرف الرسمة اللي فوق
 // (الصندوق ~1.05، العربية ~1.83 بعد تكبيرها). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.85 }
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.85, hantour: 2.6 }
 // العوائق اللي ينفع المستر يقف فوقها لو نزل عليها من فوق (وينط منها تاني كأنها الأرض)
-const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true }
+const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true, hantour: false }
 // سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط.
 // في العربية صغيرة عشان نطة الأرض (1.6) ما توصلش لسطحها (1.85)
-const LAND_STEP: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.2 }
+const LAND_STEP: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.2, hantour: 0 }
 // سطح الوقوف بيكمل ورا العائق بعد ما يعدّي من تحت المستر (العائق صورة مسطحة والشارع سريع،
 // فمن غير كده الوقوف فوقه بياخد جزء من الثانية ومش بيتلحق)
-const LAND_TAIL: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.8 }
+const LAND_TAIL: Record<ObstacleKind, number> = { crate: 0.4, barrier: 0, cart: 0.8, hantour: 0 }
 
 const box = new THREE.BoxGeometry(1, 1, 1)
 const sphere = new THREE.SphereGeometry(1, 16, 12)
@@ -362,6 +378,24 @@ function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   if (kind === 'crate') {
     g.add(buildShadow(1.9, 1.3))
     g.add(sprite('cairo-crate.webp', 1.35, 0.082))
+  } else if (kind === 'hantour') {
+    g.add(buildShadow(3.4, 2.0, 0.04, 0.85))
+    if (HANTOUR_FRAMES.length) {
+      const frames = HANTOUR_FRAMES.map((f, i) => {
+        const s = sprite(f, 3.9, 0.04, 2.6, true)
+        s.visible = i === 0
+        g.add(s)
+        return s
+      })
+      g.userData.frames = frames
+    } else {
+      // شكل مؤقت لحد رسمة شات: العربية الخشب أكبر وأعلى ولونها أغمق
+      const s = sprite('world/cart-new.webp', 3.9, 0.06, 2.6, true)
+      s.material = s.material.clone()
+      s.material.color.setRGB(0.85, 0.62, 0.55)
+      g.add(s)
+      g.userData.bob = s
+    }
   } else if (kind === 'cart') {
     // عربة المرجع الجديدة بظلها المرسوم تحتها (نسبة الصورة 1.5:1)
     g.add(buildShadow(3.3, 1.5, 0.04, 0.85))
@@ -1689,7 +1723,22 @@ export class Game {
   private moveWorld(speed: number, dt: number): void {
     const dz = speed * dt
     for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
-    for (const o of this.obstacles) o.mesh.position.z += dz
+    for (const o of this.obstacles) {
+      o.mesh.position.z += dz
+      if (o.vz && speed > 0) {
+        o.mesh.position.z += o.vz * dt
+        // الجرس «تن تن» قبل ما يوصل، والرجلين بيتبدلوا (أو الشكل المؤقت بيتهز)
+        if (!o.belled && o.mesh.position.z > -(speed + o.vz) * HANTOUR_BELL_SECONDS) {
+          o.belled = true
+          this.cb.onSound?.('bell')
+        }
+        const t = performance.now() / 1000
+        const frames = o.mesh.userData.frames as THREE.Sprite[] | undefined
+        if (frames) frames.forEach((f, i) => (f.visible = Math.floor(t * 8) % frames.length === i))
+        const bob = o.mesh.userData.bob as THREE.Sprite | undefined
+        if (bob) bob.position.y = Math.abs(Math.sin(t * 12)) * 0.08
+      }
+    }
     // المغناطيس: العملة اللي توصل لمستوى المدرس في أي مسار تتسحب وتطير له من الجنب
     const pulling = this.magnetT > 0 && (this.phase === 'running' || this.phase === 'finish')
     for (const c of this.coinsList) {
@@ -1834,6 +1883,10 @@ export class Game {
       return
     }
     const st = STAGES[this.stageIndex]
+    if (this.stageIndex >= 1) {
+      if (Math.random() < PATTERN_CHANCE && this.spawnPattern(z, st)) return
+      if (Math.random() < HANTOUR_CHANCE && this.spawnHantour(z)) return
+    }
     const [pCoins, pSingle, pPair] = st.mix
     let roll = Math.random()
     const fullAllowed = this.rowsSinceFull >= st.fullGap && this.fullStreak < 2
@@ -1868,6 +1921,57 @@ export class Game {
     }
     this.rowsSinceFull += 1
     this.fullStreak = 0
+  }
+
+  /** شكل مركب: زقزاق، أو تحت وفوق (لو الصف الكامل مسموح). بيرجّع false لو ما اتعملش */
+  private spawnPattern(z: number, st: StageTheme): boolean {
+    const speed = Math.max(this.runSpeed(), BASE_SPEED * this.targetMult())
+    const fullAllowed = this.rowsSinceFull >= st.fullGap && this.fullStreak === 0
+    if (fullAllowed && Math.random() < 0.4) {
+      // تحت وفوق: مظلات بعرض الشارع، وبعدها بشوية صناديق بعرض الشارع
+      const s = speed * UNDER_OVER_SECONDS
+      for (let l = 0; l < 3; l++) {
+        this.addObstacle('barrier', l, z)
+        this.addObstacle('crate', l, z - s)
+      }
+      this.rowDistance -= s
+      this.rowsSinceFull = 0
+      this.fullStreak = 2
+      this.lastFullKind = 'crate'
+      return true
+    }
+    // زقزاق: الحارة الفاضية بتتنقل من جنب لجنب 3 مرات، وفيها عملات بتدلّ عليها
+    const step = speed * ZIGZAG_SECONDS
+    const kinds: ObstacleKind[] = ['crate', 'barrier', 'cart']
+    let free = Math.random() < 0.5 ? 0 : 2
+    for (let k = 0; k < 3; k++) {
+      const zz = z - k * step
+      for (let l = 0; l < 3; l++) if (l !== free) this.addObstacle(kinds[Math.floor(Math.random() * kinds.length)], l, zz)
+      this.addCoins(free, zz + 2, 2)
+      free = 2 - free
+    }
+    this.rowDistance -= 2 * step
+    this.rowsSinceFull += 1
+    this.fullStreak = 0
+    return true
+  }
+
+  /** حنطور جاي عكس المستر في حارة مفيش قدامها عوائق ولا سؤال (عشان ما يعدّيش من جوه حاجة) */
+  private spawnHantour(z: number): boolean {
+    const clear = [0, 1, 2].filter(
+      (l) =>
+        !this.obstacles.some((o) => Math.abs(o.mesh.position.x - LANES[l]) < 0.5 && o.mesh.position.z > z) &&
+        !this.questionIcons.some((q) => Math.abs(q.mesh.position.x - LANES[l]) < 0.5),
+    )
+    if (!clear.length) return false
+    const lane = clear[Math.floor(Math.random() * clear.length)]
+    this.addObstacle('hantour', lane, z)
+    this.obstacles[this.obstacles.length - 1].vz = HANTOUR_EXTRA_SPEED
+    // عملات في حارة تانية عشان يبقى فيه سبب تروح لها
+    this.addCoins((lane + 1 + Math.floor(Math.random() * 2)) % 3, z, 4)
+    this.rowsSinceFull += 1
+    this.fullStreak = 0
+    return true
   }
 
   // ---------- التصادم ----------
