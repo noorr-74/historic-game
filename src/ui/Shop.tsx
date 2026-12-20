@@ -64,7 +64,7 @@ export function Shop(props: { acct: Account; onBack(): void; onChange(a: Account
         {SLOTS.map((sl) => (
           <section key={sl.slot} className="shop-sec">
             <h3>
-              {sl.title} <small>{sl.hint}</small>
+              {sl.title} {sl.hint && <small>{sl.hint}</small>}
             </h3>
             <div className="shop-grid">
               {SHOP.filter((i) => i.slot === sl.slot).map((item) => {

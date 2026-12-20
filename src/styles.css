@@ -465,17 +465,20 @@ body {
 .av-frame-img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: drop-shadow(0 1px 2px #0008) saturate(1.15) contrast(1.08); }
 .hello-wallet { display: inline-flex; align-items: center; gap: 3px; font-weight: 900; color: #f2b429; text-shadow: 0 1px 2px #000a; }
 
-/* المحل بخط Gulzar الزخرفي زي عنوان البداية؛ الخط وزن واحد رفيع فبنتخّنه بحد بنفس اللون */
-.page.shop .page-head h2, .shop-wallet, .shop-sec h3, .shop-name, .shop-item button, .shop-short, .shop-msg {
-  font-family: "Gulzar", "Segoe UI", Tahoma, sans-serif; font-weight: 400; -webkit-text-stroke: 0.5px currentColor;
+/* المحل بخط عارف رقعة (رقعة زخرفي، SIL OFL، الرخصة في public/assets/fonts/ArefRuqaa-OFL.txt) */
+@font-face {
+  font-family: "Aref Ruqaa"; font-weight: 700; font-display: swap;
+  src: url("/assets/fonts/aref-ruqaa-bold-ar.woff2") format("woff2");
 }
-.page.shop .page-head h2 { font-size: 30px; line-height: 1.3; -webkit-text-stroke: 0.9px currentColor; }
-.shop-wallet { font-size: 20px; line-height: 1.5; }
-.shop-wallet b { font-family: "Segoe UI", Tahoma, sans-serif; font-weight: 900; -webkit-text-stroke: 0; }
-.shop-sec h3 { font-size: 24px; line-height: 1.5; }
-.shop-sec h3 small { font-size: 15px; -webkit-text-stroke: 0.2px currentColor; }
-.shop-name { font-size: 19px; line-height: 1.5; }
-.shop-item button { font-size: 18px; line-height: 1.4; }
-.shop-short { font-size: 15px; }
-.shop-msg { font-size: 19px; }
-.shop-sec h3 small { display: inline-block; margin-inline-start: 10px; color: #8a6a44; }
+.page.shop .page-head h2, .shop-wallet, .shop-sec h3, .shop-name, .shop-item button, .shop-short, .shop-msg {
+  font-family: "Aref Ruqaa", "Segoe UI", Tahoma, sans-serif; font-weight: 700;
+}
+.page.shop .page-head h2 { font-size: 28px; line-height: 1.3; }
+.shop-wallet { font-size: 19px; line-height: 1.5; }
+.shop-wallet b { font-family: "Segoe UI", Tahoma, sans-serif; font-weight: 900; }
+.shop-sec h3 { font-size: 23px; line-height: 1.5; }
+.shop-sec h3 small { display: inline-block; margin-inline-start: 10px; font-size: 15px; color: #8a6a44; }
+.shop-name { font-size: 18px; line-height: 1.5; }
+.shop-item button { font-size: 17px; line-height: 1.4; }
+.shop-short { font-size: 14px; }
+.shop-msg { font-size: 18px; }
