@@ -1,7 +1,8 @@
 // الربط بقاعدة البيانات (Supabase). كل حاجة بتعدي من دوال hg_* على السيرفر (supabase/schema.sql):
 // الإجابة الصح ما بتنزلش على الموبايل قبل ما الطالب يجاوب، والنقاط ووقت الإجابة بيتحسبوا على السيرفر.
 // لو مفيش إعدادات للسيرفر (VITE_SUPABASE_URL) اللعبة بتشتغل محليًا على الجهاز زي الأول (للتجربة بس).
-import { QUESTIONS, UNIT, type Level } from './content/questions'
+import { UNIT, type Level } from './content/questions'
+import { QUESTIONS } from './content/question-bank'
 import * as progress from './progress'
 import { shopItem, type Equipped, type Slot } from './content/shop'
 

@@ -1,7 +1,8 @@
 // بيحوّل بنك الأسئلة (src/content/questions.ts) لملف SQL يتشغّل في Supabase.
 // السؤال الموجود بنفس المعرّف بيتحدّث، والأسئلة اللي اتشالت من البنك بتتقفل (active = false) من غير ما تتمسح.
 // التشغيل: node tools/questions-to-sql.ts > supabase/questions.sql
-import { QUESTIONS, UNIT } from '../src/content/questions.ts'
+import { UNIT } from '../src/content/questions.ts'
+import { QUESTIONS } from '../src/content/question-bank.ts'
 
 const q = (s: string): string => "'" + s.replace(/'/g, "''") + "'"
 const rows = QUESTIONS.map(

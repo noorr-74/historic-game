@@ -1,7 +1,8 @@
 // تقدّم الطالب: الأسئلة اللي شافها، أعلى نقاط، والترتيب.
 // ⚠ مؤقتًا محفوظة على الجهاز (localStorage) وزمايله في الترتيب أسماء وهمية، لحد ما نعمل قاعدة البيانات
 // وتسجيل الطلاب؛ ساعتها نفس الدوال دي تتربط بالسيرفر برقم الموبايل.
-import { QUESTIONS, ROUND_PLAN, UNIT, type Level, type Question } from './content/questions'
+import { ROUND_PLAN, UNIT, type Level, type Question } from './content/questions'
+import { QUESTIONS } from './content/question-bank'
 
 interface Saved {
   /** معرّفات الأسئلة اللي ظهرت للطالب في الدورة الحالية لكل مستوى */

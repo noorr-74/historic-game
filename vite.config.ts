@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize, resolve } from 'node:path'
@@ -57,8 +57,25 @@ function buildVersion(): Plugin {
   }
 }
 
+// بنك الأسئلة بالإجابات (src/content/question-bank.ts) ما يدخلش أي بناء فيه سيرفر: الطالب كان هيقدر يقرا
+// الإجابات من كود الصفحة. بنبدّله بملف فاضي، واللعبة بتاخد الأسئلة من السيرفر من غير الإجابة الصح.
+function stripAnswerBank(): Plugin {
+  const STUB = '\0empty-question-bank'
+  return {
+    name: 'strip-answer-bank',
+    apply: (_, env) => env.command === 'build' && !!loadEnv(env.mode, process.cwd(), '').VITE_SUPABASE_URL,
+    enforce: 'pre',
+    resolveId(id) {
+      return /(^|\/)question-bank(\.ts)?$/.test(id) ? STUB : null
+    },
+    load(id) {
+      return id === STUB ? 'export const QUESTIONS = []' : null
+    },
+  }
+}
+
 // صفحتين في البناء: اللعبة (index.html) ولوحة المستر (teacher.html)
 export default defineConfig({
-  plugins: [react(), devSave(), buildVersion()],
+  plugins: [stripAnswerBank(), react(), devSave(), buildVersion()],
   build: { rollupOptions: { input: { main: resolve("index.html"), teacher: resolve("teacher.html") } } },
 })
