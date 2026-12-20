@@ -492,3 +492,7 @@ body {
 .honor-title { font-size: 24px; }
 .pod .pname { font-size: 18px; line-height: 1.5; }
 .row .nm, .my-rank .nm { font-size: 18px; line-height: 1.4; }
+/* زرار الرجوع في الترتيب والمحل بنفس الخط */
+.page.board .page-head .back, .page.shop .page-head .back {
+  font-family: "Aref Ruqaa", "Segoe UI", Tahoma, sans-serif; font-weight: 700; font-size: 18px; line-height: 1.3;
+}
