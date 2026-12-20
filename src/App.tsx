@@ -48,6 +48,8 @@ const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/ro
 const num = (n: number): string => n.toLocaleString('en-US')
 // لوجو «المهيب» بالطربوش (أمر 017-ب من شات): فوق الشخصيات في البداية وفي صفحة الترتيب
 const LOGO_URL = `${import.meta.env.BASE_URL}assets/logo-almohib.webp`
+// صورة العملة الدهبي نفسها اللي في الشارع: إيموجي 🪙 بيطلع فضي على أندرويد
+const COIN_URL = `${import.meta.env.BASE_URL}assets/cairo/coin.webp`
 
 /** "سؤال واحد / سؤالين / 3 أسئلة / 11 سؤال" */
 function questionsWord(n: number): string {
@@ -541,7 +543,9 @@ export default function App() {
             Score {num(score)}
             {scorePop && <span key={scorePop.key} className="score-pop">+{num(scorePop.points)}</span>}
           </div>
-          <div className="hud-item">🪙 {num(hud.coins)}</div>
+          <div className="hud-item hud-coins">
+            <img className="coin-ico" src={COIN_URL} alt="" draggable={false} /> {num(hud.coins)}
+          </div>
         </div>
       )}
 
@@ -779,7 +783,9 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
         {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} للقلعة</div>}
         <div className="stats">
           {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
-          <div>🪙 {num(s.coins)} عملة</div>
+          <div>
+            <img className="coin-ico" src={COIN_URL} alt="" draggable={false} /> {num(s.coins)} عملة
+          </div>
           {s.rank > 0 && (
             <div>
               🏆 ترتيبك {num(s.rank)}
