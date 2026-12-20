@@ -18,13 +18,13 @@ function shopTex(file: string): THREE.Texture {
 }
 
 // ---------- الطربوش ----------
-// صورة الطربوش من ورا (شات، أمر 019، 1024 بكسل): الجسم من صف 165 لـ 890، عرضه فوق ~500 وتحت ~800.
+// صورة الطربوش من ورا (شات، أمر 019، 1024 بكسل): الجسم مخروط مستقيم من صف 200 (نص قطر 257) لـ 805 (~410)، وبعدها الحافة بتدور لجوه.
 // بنعمل مخروط ناقص بنفس النِّسب ونلزق الصورة عليه بإسقاط مستوي من ورا، فيبان زي الرسمة بالظبط
 // والكاميرا وراه، ويفضل مجسّم بيتحرك مع الراس.
-const FEZ_TOP = 165
-const FEZ_BOTTOM = 890
-const FEZ_R_TOP = 250
-const FEZ_R_BOTTOM = 400
+const FEZ_TOP = 200
+const FEZ_BOTTOM = 805
+const FEZ_R_TOP = 253
+const FEZ_R_BOTTOM = 405
 // ألوان الغطا اللي فوق (من الصورة)
 const FEZ_CAP: Record<string, string> = {
   'fez-red': '#a60e2a',
@@ -40,10 +40,11 @@ function buildFez(id: string): THREE.Group {
   const h = FEZ_BOTTOM - FEZ_TOP
   const geo = new THREE.CylinderGeometry(FEZ_R_TOP, FEZ_R_BOTTOM, h, 40, 6, true)
   geo.translate(0, h / 2, 0)
-  // UV بالإسقاط من ورا (+z): x الصورة = 512 + x، وy الصورة = FEZ_BOTTOM - y
+  // جوه شبكة الراس: -z = ضهر المستر (اتأكدنا بالصور)، و+z = وشه.
+  // UV بالإسقاط من ورا (-z): الكاميرا وراه بتشوف +x على شمالها، فـ x الصورة = 512 - x، وy الصورة = FEZ_BOTTOM - y
   const p = geo.attributes.position
   const uv = geo.attributes.uv
-  for (let i = 0; i < p.count; i++) uv.setXY(i, (512 + p.getX(i)) / 1024, 1 - (FEZ_BOTTOM - p.getY(i)) / 1024)
+  for (let i = 0; i < p.count; i++) uv.setXY(i, (512 - p.getX(i)) / 1024, 1 - (FEZ_BOTTOM - p.getY(i)) / 1024)
   uv.needsUpdate = true
   const side = new THREE.MeshLambertMaterial({
     map: shopTex(`${id}-back.webp`),
@@ -69,10 +70,14 @@ function buildFez(id: string): THREE.Group {
       else shape.lineTo(Math.cos(ang) * r, Math.sin(ang) * r)
     }
     const star = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0xf2c94c, side: THREE.DoubleSide }))
-    // على الوش اللي قدام (المستر بيبص ناحية -z)
-    star.position.set(0, h * 0.45, -(FEZ_R_TOP + FEZ_R_BOTTOM) / 2 - 4)
-    star.rotation.y = Math.PI
-    g.add(star)
+    // على الوش اللي قدام (+z جوه شبكة الراس)، لازقة على سطح المخروط ومايلة بميله
+    const y = h * 0.4
+    const r = FEZ_R_BOTTOM + (FEZ_R_TOP - FEZ_R_BOTTOM) * (y / h)
+    const holder = new THREE.Group()
+    holder.position.set(0, y, r + 3)
+    holder.rotation.x = -Math.atan((FEZ_R_BOTTOM - FEZ_R_TOP) / h)
+    holder.add(star)
+    g.add(holder)
   }
   return g
 }
@@ -93,11 +98,11 @@ export function setFez(head: THREE.Object3D | undefined, id: string | null | und
   const b = geo.boundingBox!
   const size = b.getSize(new THREE.Vector3())
   const fez = buildFez(id)
-  const w = (size.x * 0.74) / (2 * FEZ_R_BOTTOM)
+  const w = (size.x * 0.85) / (2 * FEZ_R_BOTTOM)
   fez.scale.setScalar(w)
-  fez.position.set((b.min.x + b.max.x) / 2, b.max.y - size.y * 0.1, (b.min.z + b.max.z) / 2 + size.z * 0.06)
+  fez.position.set((b.min.x + b.max.x) / 2, b.max.y - size.y * 0.1, (b.min.z + b.max.z) / 2 - size.z * 0.06)
   // مايل لورا سنة زي الطربوش في اللوجو
-  fez.rotation.x = 0.2
+  fez.rotation.x = -0.2
   head.add(fez)
 }
 
@@ -142,7 +147,7 @@ export class Trail {
   /** x,y,z = رجلين المستر. dz = الشارع اتحرك قد إيه (الحتت بتمشي مع الشارع). active = بيجري فعلًا */
   update(dt: number, dz: number, x: number, y: number, z: number, active: boolean): void {
     if (this.mat && active) {
-      this.acc += dt * (this.id === 'trail-papyrus' ? 10 : 36)
+      this.acc += dt * (this.id === 'trail-papyrus' ? 18 : 36)
       while (this.acc >= 1) {
         this.acc -= 1
         const s = new THREE.Sprite(this.mat.clone())

@@ -1124,6 +1124,7 @@ export class Game {
     // حتى مسافة الظهور؛ ثم يكمل التوليد المعتاد بفاصل متصل (rowDistance يحفظ الفرق عن SPAWN_Z)
     this.quietRows = 0
     this.trail.clear()
+    this.hantourPlan = null
     this.rowDistance = 0
     {
       const gap = STAGES[0].gap
@@ -1858,7 +1859,10 @@ export class Game {
   }
 
   private spawnQuestion(index: number, z: number): void {
-    const free = [0, 1, 2].filter((l) => !this.laneBusy(l, z, 10))
+    // حارة فيها حنطور لسه ورا مكان الأيقونة: هيعدّي من جواها، فنعتبرها مشغولة
+    const hantourIn = (l: number): boolean =>
+      this.obstacles.some((o) => !!o.vz && Math.abs(o.mesh.position.x - LANES[l]) < 0.5 && o.mesh.position.z < z + 3)
+    const free = [0, 1, 2].filter((l) => !this.laneBusy(l, z, 10) && !hantourIn(l))
     const pool = free.length ? free : [1]
     const lane = pool[Math.floor(Math.random() * pool.length)]
     // لو كل المسارات مشغولة، نزيل عوائق المسار المختار حول الأيقونة
@@ -1894,7 +1898,44 @@ export class Game {
    * (صناديق تتنط أو مظلات تتنط أو تتزحلق تحتها؛ العربية عالية ما تتنطش فلا تدخل في صف كامل أبدًا).
    * عشان تفضل صعبة بس مش ظالمة: الصف الكامل لازم قبله fullGap صفوف عادية، ومفيش أكتر من صفين كاملين ورا بعض.
    */
+  /**
+   * الحنطور محتاج حارته فاضية في المسافة اللي هيلحقها قبل المستر. فلما نقرر حنطور بنحجز حارة
+   * للصفوف الجاية (نشيل منها أي عائق جديد)، وبعدها نبعته في أول الحتة الفاضية دي.
+   */
+  private hantourPlan: { lane: number; rows: number } | null = null
   private spawnRow(z: number): void {
+    const plan = this.hantourPlan
+    if (plan && plan.rows <= 0) {
+      this.hantourPlan = null
+      if (this.spawnHantour(z, plan.lane)) return
+    }
+    const n = this.obstacles.length
+    this.spawnRowBase(z)
+    if (plan && plan.rows > 0) {
+      plan.rows -= 1
+      const laneOf = (o: Obstacle): number => LANES.findIndex((x) => Math.abs(o.mesh.position.x - x) < 0.5)
+      const drop = (fn: (o: Obstacle, i: number) => boolean): void => {
+        this.obstacles = this.obstacles.filter((o, i) => {
+          const gone = i >= n && fn(o, i)
+          if (gone) this.scene.remove(o.mesh)
+          return !gone
+        })
+      }
+      drop((o) => laneOf(o) === plan.lane)
+      // الصفوف دي هتبقى جنب الحنطور وهو بيوصل للمستر: لازم حارة تانية غير حارته تفضل فاضية
+      const others = [0, 1, 2].filter((l) => l !== plan.lane)
+      const added = this.obstacles.slice(n)
+      for (const zz of new Set(added.map((o) => Math.round(o.mesh.position.z)))) {
+        const at = added.filter((o) => Math.abs(o.mesh.position.z - zz) < 3)
+        if (others.every((l) => at.some((o) => laneOf(o) === l))) {
+          const open = others[Math.floor(Math.random() * 2)]
+          drop((o) => laneOf(o) === open && Math.abs(o.mesh.position.z - zz) < 3)
+        }
+      }
+    }
+  }
+
+  private spawnRowBase(z: number): void {
     const lane = Math.floor(Math.random() * 3)
     if (this.quietRows > 0) {
       this.quietRows -= 1
@@ -1906,7 +1947,11 @@ export class Game {
     const st = STAGES[this.stageIndex]
     if (this.stageIndex >= 1) {
       if (Math.random() < PATTERN_CHANCE && this.spawnPattern(z, st)) return
-      if (Math.random() < HANTOUR_CHANCE && this.spawnHantour(z)) return
+      if (!this.hantourPlan && Math.random() < HANTOUR_CHANCE) {
+        const speed = Math.max(this.runSpeed(), 1)
+        const reach = Math.abs(z) * (HANTOUR_EXTRA_SPEED / (speed + HANTOUR_EXTRA_SPEED)) + 4
+        this.hantourPlan = { lane: Math.floor(Math.random() * 3), rows: Math.ceil(reach / st.gap) + 1 }
+      }
     }
     const [pCoins, pSingle, pPair] = st.mix
     let roll = Math.random()
@@ -1977,12 +2022,19 @@ export class Game {
     return true
   }
 
-  /** حنطور جاي عكس المستر في حارة مفيش قدامها عوائق ولا سؤال (عشان ما يعدّيش من جوه حاجة) */
-  private spawnHantour(z: number): boolean {
-    const clear = [0, 1, 2].filter(
+  /**
+   * حنطور جاي عكس المستر. هو أسرع من الشارع بـ HANTOUR_EXTRA_SPEED، فبيلحق بس العوائق اللي قدامه بمسافة
+   * أقل من |z| × extra / (speed + extra) قبل ما يوصل للمستر؛ الحارة لازم تبقى فاضية في المسافة دي بس
+   * (عشان ما يعدّيش من جوه حاجة). اللي أبعد من كده بيوصل للمستر قبل الحنطور.
+   */
+  private spawnHantour(z: number, only?: number): boolean {
+    const speed = Math.max(this.runSpeed(), 1)
+    const reach = Math.abs(z) * (HANTOUR_EXTRA_SPEED / (speed + HANTOUR_EXTRA_SPEED)) + 4
+    const inWay = (x: number, zz: number): boolean => zz > z - 3 && zz < z + reach && Math.abs(x) < 0.5
+    const clear = (only === undefined ? [0, 1, 2] : [only]).filter(
       (l) =>
-        !this.obstacles.some((o) => Math.abs(o.mesh.position.x - LANES[l]) < 0.5 && o.mesh.position.z > z) &&
-        !this.questionIcons.some((q) => Math.abs(q.mesh.position.x - LANES[l]) < 0.5),
+        !this.obstacles.some((o) => inWay(o.mesh.position.x - LANES[l], o.mesh.position.z)) &&
+        !this.questionIcons.some((q) => inWay(q.mesh.position.x - LANES[l], q.mesh.position.z)),
     )
     if (!clear.length) return false
     const lane = clear[Math.floor(Math.random() * clear.length)]
