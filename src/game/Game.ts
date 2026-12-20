@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter } from './mixamoCharacter'
 import { setFez, Trail } from './cosmetics'
+import { logError } from '../errors'
 
 // finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'finish' | 'over' | 'complete'
@@ -590,7 +591,10 @@ export class Game {
         this.ali.body.visible = false
         m.play('idle', 0)
       })
-      .catch((e) => console.warn('ali model failed, keeping the placeholder', e))
+      .catch((e) => {
+        console.warn('ali model failed, keeping the placeholder', e)
+        logError('ali model failed: ' + String((e as Error)?.message ?? e), 'Game.loadModels')
+      })
       .finally(() => this.modelDone())
     loadMixamoCharacter({
       model: `${base}assets/models/teacher/teacher-uv.fbx`,
@@ -634,7 +638,10 @@ export class Game {
         m.play('idle', 0)
         setFez(m.root.getObjectByName('head-hd'), this.look.fez)
       })
-      .catch((e) => console.warn('teacher model failed, keeping the placeholder', e))
+      .catch((e) => {
+        console.warn('teacher model failed, keeping the placeholder', e)
+        logError('teacher model failed: ' + String((e as Error)?.message ?? e), 'Game.loadModels')
+      })
       .finally(() => this.modelDone())
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(

@@ -15,6 +15,8 @@ import * as progress from './progress'
 import * as backend from './backend'
 import type { Account, BoardResult, RoundQuestion } from './backend'
 import * as audio from './audio'
+import { reloadIfNewer } from './update'
+import { logError } from './errors'
 import { Fireworks } from './ui/Fireworks'
 import { CountUp } from './ui/CountUp'
 import { Shop } from './ui/Shop'
@@ -149,6 +151,25 @@ export default function App() {
   const [starting, setStarting] = useState(false)
   // اختيار/تغيير الأيقونة من شاشة البداية
   const [pickIcon, setPickIcon] = useState(false)
+  // تحديث تلقائي: في شاشة البداية بس (مش وسط جولة ولا وهو بيكتب رقمه): أول ما يفتح، ولما يرجع للبداية،
+  // ولما يرجع للصفحة من تطبيق تاني، وكل 10 دقايق لو سايبها مفتوحة
+  const onStart = hud.phase === 'ready' && screen === 'none' && !pickIcon
+  useEffect(() => {
+    if (!onStart) return
+    const check = () => {
+      if (document.visibilityState !== 'visible') return
+      if (document.activeElement instanceof HTMLInputElement) return
+      void reloadIfNewer()
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    const t = window.setInterval(check, 10 * 60 * 1000)
+    return () => {
+      document.removeEventListener('visibilitychange', check)
+      window.clearInterval(t)
+    }
+  }, [onStart])
+
   const [startError, setStartError] = useState('')
   // بعد شاشة التشويق نكمل للزرار اللي داسه
   const afterTeaser = useRef<(() => void) | null>(null)
@@ -437,6 +458,8 @@ export default function App() {
       .finish(won, scoreRef.current, coins)
       .catch((e: unknown): backend.FinishResult => {
         console.warn('finish failed', e)
+        // رفض من السيرفر (مش النت فاصل): ده خطأ لازم نعرفه
+        if (e instanceof backend.ServerError) logError('finish rejected: ' + e.message, 'App.finish')
         return { score: scoreRef.current, best: acct?.best ?? 0, newBest: false, rank: 0, rankBefore: 0, coinsAdded: 0 }
       })
       .then((r) => {

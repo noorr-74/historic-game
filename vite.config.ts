@@ -42,8 +42,23 @@ function devSave(): Plugin {
   }
 }
 
+// رقم النسخة: بيتحط في الكود وفي dist/version.json. اللعبة بتقارنهم وهي في شاشة البداية،
+// ولو لقت نسخة أحدث على الموقع بتحدّث نفسها (src/update.ts). في التطوير = dev ومفيش مقارنة.
+function buildVersion(): Plugin {
+  const id = Date.now().toString(36)
+  return {
+    name: 'build-version',
+    config(_, env) {
+      return { define: { __BUILD_ID__: JSON.stringify(env.command === 'build' ? id : 'dev') } }
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ v: id }) })
+    },
+  }
+}
+
 // صفحتين في البناء: اللعبة (index.html) ولوحة المستر (teacher.html)
 export default defineConfig({
-  plugins: [react(), devSave()],
+  plugins: [react(), devSave(), buildVersion()],
   build: { rollupOptions: { input: { main: resolve("index.html"), teacher: resolve("teacher.html") } } },
 })

@@ -852,8 +852,14 @@ async function loadClip(loader: FBXLoader, url: string): Promise<THREE.Animation
 // حركات مقصوصة من مقاطع طويلة؛ تتكرر ذهابًا وإيابًا (ping-pong) فلا تظهر قفزة عند الإعادة
 const PINGPONG = new Set(['idle', 'angry', 'ali-angry'])
 
+// ملفات FBX فيها أسماء صور خامات قديمة (زي teacher-texture.png) مش موجودة على الموقع، وإحنا أصلًا
+// بنبدّل الخامات بعد التحميل. فبنحوّل أي صورة يطلبها الـ FBX لبكسل شفاف بدل ما تطلع غلطة 404.
+const EMPTY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+const fbxManager = new THREE.LoadingManager()
+fbxManager.setURLModifier((url) => (/\.(png|jpe?g|tga|bmp)(\?|$)/i.test(url) && !url.startsWith('data:') ? EMPTY_PNG : url))
+
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
-  const loader = new FBXLoader()
+  const loader = new FBXLoader(fbxManager)
   const [fbx, front, back, uvTex] = await Promise.all([
     loader.loadAsync(opts.model),
     loadFigureImage(opts.frontImage),

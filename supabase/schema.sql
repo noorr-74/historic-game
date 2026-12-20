@@ -88,7 +88,20 @@ alter table students add column if not exists owned text[] not null default '{}'
 alter table students add column if not exists equipped jsonb not null default '{}';
 alter table rounds add column if not exists coins int not null default 0;
 
+-- أخطاء اللعبة على موبايلات الطلبة (20 ديسمبر): الرسالة ونوع الموبايل ورقم النسخة بس، من غير رقم ولا اسم.
+-- بنقراها من SQL Editor: select * from client_errors order by at desc limit 50;
+create table if not exists client_errors (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  msg text not null,
+  place text,
+  ua text,
+  ver text
+);
+create index if not exists client_errors_at on client_errors (at desc);
+
 alter table app_config enable row level security;
+alter table client_errors enable row level security;
 alter table students enable row level security;
 alter table questions enable row level security;
 alter table seen enable row level security;
@@ -377,6 +390,20 @@ begin
   return hg_account_json(s);
 end $$;
 
+-- ---------- تسجيل الأخطاء ----------
+-- الموبايل بيكتب بس (ما يقدرش يقرا). كل حقل مقصوص، وحد أقصى 500 خطأ في الساعة عشان محدش يملا الجدول،
+-- واللي أقدم من 30 يوم بيتمسح لوحده.
+create or replace function hg_log_error(p_msg text, p_place text default null, p_ua text default null, p_ver text default null)
+returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(p_msg, '') = '' then return; end if;
+  if (select count(*) from client_errors where at > now() - interval '1 hour') >= 500 then return; end if;
+  insert into client_errors (msg, place, ua, ver)
+    values (left(p_msg, 500), left(p_place, 300), left(p_ua, 200), left(p_ver, 40));
+  delete from client_errors where at < now() - interval '30 days';
+end $$;
+
 -- ---------- لوحة المستر ----------
 -- أعلى 3 لكل سنة في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي) بالاسم والموبايل، وكل الطلبة اللي دخلوا اللعبة
 create or replace function hg_teacher_report(p_password text, p_week date default null) returns jsonb
@@ -446,6 +473,7 @@ grant execute on function
   hg_finish(uuid, uuid, boolean, int),
   hg_shop_buy(uuid, text),
   hg_shop_equip(uuid, text, text),
+  hg_log_error(text, text, text, text),
   hg_board(uuid),
   hg_teacher_report(text, date)
 to anon;
