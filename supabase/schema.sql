@@ -81,6 +81,13 @@ create table if not exists weekly_best (
 );
 create index if not exists weekly_best_board on weekly_best (grade, week_start, score desc, achieved_at);
 
+-- المحفظة والمحل (20 ديسمبر): العملات بتتجمع من الجولات وبتشتري حاجات شكلية بس (مالهاش دعوة بالنقاط)
+alter table students add column if not exists coins int not null default 0;
+alter table students add column if not exists owned text[] not null default '{}';
+-- اللي لابسه دلوقتي: {"fez": "fez-red", "trail": "trail-stars", "frame": "frame-gold"}
+alter table students add column if not exists equipped jsonb not null default '{}';
+alter table rounds add column if not exists coins int not null default 0;
+
 alter table app_config enable row level security;
 alter table students enable row level security;
 alter table questions enable row level security;
@@ -122,7 +129,8 @@ create or replace function hg_account_json(s students) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
     'token', s.token, 'name', s.name, 'icon', s.icon, 'grade', s.grade,
-    'best', coalesce((select score from weekly_best where student_id = s.id and week_start = hg_week_start(now())), 0)
+    'best', coalesce((select score from weekly_best where student_id = s.id and week_start = hg_week_start(now())), 0),
+    'coins', s.coins, 'owned', to_jsonb(s.owned), 'equipped', s.equipped
   )
 $$;
 
@@ -256,9 +264,11 @@ begin
 end $$;
 
 -- نهاية الجولة: النقاط من الإجابات المتسجلة بس، وتحديث أعلى نقاط الأسبوع
-create or replace function hg_finish(p_token uuid, p_round uuid, p_won boolean) returns jsonb
+-- p_coins = العملات اللي اتلمّت في الجولة (بتتعد على الموبايل)، والسيرفر بيقصّها على اللي ممكن يتلم فعلًا في مدة الجولة
+drop function if exists hg_finish(uuid, uuid, boolean);
+create or replace function hg_finish(p_token uuid, p_round uuid, p_won boolean, p_coins int default 0) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare s students; r rounds; wk date; prev int; rank_before int; v_score int; v_correct int; v_answered int;
+declare s students; r rounds; wk date; prev int; rank_before int; v_score int; v_correct int; v_answered int; v_coins int := 0;
 begin
   s := hg_student(p_token);
   select * into r from rounds where id = p_round and student_id = s.id for update;
@@ -270,8 +280,13 @@ begin
     select coalesce(sum(points), 0), count(*) filter (where ok), count(*) filter (where answered_at is not null)
       into v_score, v_correct, v_answered
     from answers where round_id = p_round;
-    update rounds set finished_at = clock_timestamp(), score = v_score, correct = v_correct, answered = v_answered, won = p_won
+    -- حد أقصى: 4 عملات في الثانية من بداية الجولة، و1500 للجولة
+    v_coins := least(greatest(coalesce(p_coins, 0), 0), 1500,
+      floor(extract(epoch from (clock_timestamp() - r.started_at)) * 4)::int);
+    update rounds set finished_at = clock_timestamp(), score = v_score, correct = v_correct, answered = v_answered, won = p_won,
+      coins = v_coins
       where id = p_round;
+    update students set coins = coins + v_coins where id = s.id returning * into s;
     if v_score > 0 then
       insert into weekly_best (student_id, grade, week_start, score, achieved_at, round_id)
         values (s.id, s.grade, wk, v_score, clock_timestamp(), p_round)
@@ -287,7 +302,9 @@ begin
     'best', greatest(prev, v_score),
     'new_best', prev > 0 and v_score > prev,
     'rank', hg_rank(s.id, s.grade, wk),
-    'rank_before', rank_before
+    'rank_before', rank_before,
+    'coins_added', v_coins,
+    'wallet', s.coins
   );
 end $$;
 
@@ -298,10 +315,10 @@ declare s students; wk date; top jsonb; mine weekly_best;
 begin
   s := hg_student(p_token);
   wk := hg_week_start(now());
-  select coalesce(jsonb_agg(jsonb_build_object('name', t.name, 'icon', t.icon, 'score', t.score, 'me', t.me) order by t.score desc, t.achieved_at), '[]')
+  select coalesce(jsonb_agg(jsonb_build_object('name', t.name, 'icon', t.icon, 'frame', t.frame, 'score', t.score, 'me', t.me) order by t.score desc, t.achieved_at), '[]')
     into top
   from (
-    select st.name, st.icon, w.score, w.achieved_at, w.student_id = s.id as me
+    select st.name, st.icon, st.equipped->>'frame' as frame, w.score, w.achieved_at, w.student_id = s.id as me
     from weekly_best w join students st on st.id = w.student_id
     where w.grade = s.grade and w.week_start = wk
     order by w.score desc, w.achieved_at limit 13
@@ -312,6 +329,52 @@ begin
     'me', case when mine.student_id is null then null
                else jsonb_build_object('rank', hg_rank(s.id, s.grade, wk), 'score', mine.score) end
   );
+end $$;
+
+-- ---------- المحل ----------
+-- الأسعار هنا بس (المحل في اللعبة بيعرض نفس الأرقام من src/content/shop.ts). null = مش صنف
+create or replace function hg_shop_price(p_item text) returns int
+language sql immutable as $$
+  select case p_item
+    when 'fez-red' then 400 when 'fez-black' then 800 when 'fez-green' then 1500 when 'fez-gold' then 3000
+    when 'trail-dust' then 600 when 'trail-stars' then 1500 when 'trail-papyrus' then 2500
+    when 'frame-silver' then 1000 when 'frame-gold' then 3000 when 'frame-pharaoh' then 4500
+  end
+$$;
+
+-- يشتري صنف ويلبسه على طول
+create or replace function hg_shop_buy(p_token uuid, p_item text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students; price int;
+begin
+  price := hg_shop_price(p_item);
+  if price is null then raise exception 'bad_item'; end if;
+  select * into s from students where token = p_token for update;
+  if not found then raise exception 'no_account'; end if;
+  if not (p_item = any(s.owned)) then
+    if s.coins < price then raise exception 'not_enough'; end if;
+    update students set coins = coins - price, owned = array_append(owned, p_item) where id = s.id returning * into s;
+  end if;
+  update students set equipped = equipped || jsonb_build_object(split_part(p_item, '-', 1), p_item)
+    where id = s.id returning * into s;
+  return hg_account_json(s);
+end $$;
+
+-- يلبس صنف عنده، أو يقلع (p_item = null) في خانة fez أو trail أو frame
+create or replace function hg_shop_equip(p_token uuid, p_slot text, p_item text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if p_slot not in ('fez', 'trail', 'frame') then raise exception 'bad_slot'; end if;
+  select * into s from students where token = p_token for update;
+  if not found then raise exception 'no_account'; end if;
+  if p_item is null then
+    update students set equipped = equipped - p_slot where id = s.id returning * into s;
+  else
+    if split_part(p_item, '-', 1) <> p_slot or not (p_item = any(s.owned)) then raise exception 'not_owned'; end if;
+    update students set equipped = equipped || jsonb_build_object(p_slot, p_item) where id = s.id returning * into s;
+  end if;
+  return hg_account_json(s);
 end $$;
 
 -- ---------- لوحة المستر ----------
@@ -380,7 +443,9 @@ grant execute on function
   hg_start_round(uuid, text),
   hg_show(uuid, uuid, int),
   hg_answer(uuid, uuid, int, int),
-  hg_finish(uuid, uuid, boolean),
+  hg_finish(uuid, uuid, boolean, int),
+  hg_shop_buy(uuid, text),
+  hg_shop_equip(uuid, text, text),
   hg_board(uuid),
   hg_teacher_report(text, date)
 to anon;

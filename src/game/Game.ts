@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter } from './mixamoCharacter'
+import { setFez, Trail } from './cosmetics'
 
 // finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'finish' | 'over' | 'complete'
@@ -485,6 +486,8 @@ export class Game {
   private countdownT = 0
   private rowDistance = 0
   private quietRows = 0
+  private look: { fez: string | null; trail: string | null } = { fez: null, trail: null }
+  private trail = new Trail(this.scene)
 
   // الأسئلة: answered = عدد اللي اتحلّت، وهو كمان رقم السؤال التالي. أيقونة واحدة فقط في الشارع في أي وقت.
   // qClock = ثواني الجري من آخر سؤال (أو من البداية)، والسؤال التالي يوصل للمدرس عند qDue
@@ -628,6 +631,7 @@ export class Game {
         this.scene.add(m.root)
         this.player.body.visible = false
         m.play('idle', 0)
+        setFez(m.root.getObjectByName('head-hd'), this.look.fez)
       })
       .catch((e) => console.warn('teacher model failed, keeping the placeholder', e))
       .finally(() => this.modelDone())
@@ -668,6 +672,13 @@ export class Game {
   }
 
   /** الرجوع لشاشة البداية (من كارت النتيجة أو من الإيقاف) */
+  /** حاجات المحل اللي الطالب لابسها (الطربوش والأثر) */
+  setLook(look: { fez?: string | null; trail?: string | null }): void {
+    this.look = { fez: look.fez ?? null, trail: look.trail ?? null }
+    setFez(this.playerModel?.root.getObjectByName('head-hd'), this.look.fez)
+    this.trail.set(this.look.trail)
+  }
+
   toMenu(): void {
     this.reset()
     this.paused = false
@@ -1111,6 +1122,7 @@ export class Game {
     // صفوف عوائق أولية: أول صف يصل بعد FIRST_ROW_SECONDS من بدء الجري (قبل أول سؤال)، وتتوالى بنفس الفاصل
     // حتى مسافة الظهور؛ ثم يكمل التوليد المعتاد بفاصل متصل (rowDistance يحفظ الفرق عن SPAWN_Z)
     this.quietRows = 0
+    this.trail.clear()
     this.rowDistance = 0
     {
       const gap = STAGES[0].gap
@@ -1374,6 +1386,14 @@ export class Game {
     this.updateEnv(dt)
     this.movePlayer(dt)
     this.moveWorld(speed, dt)
+    this.trail.update(
+      dt,
+      speed * dt,
+      this.x,
+      this.y,
+      this.player.root.position.z,
+      this.phase === 'running' && speed > 0 && this.player.root.visible,
+    )
     this.animatePlayer(dt)
     this.syncPlayerModel(dt, speed)
     this.updateAli(dt)

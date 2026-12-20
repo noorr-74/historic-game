@@ -17,6 +17,7 @@ import type { Account, BoardResult, RoundQuestion } from './backend'
 import * as audio from './audio'
 import { Fireworks } from './ui/Fireworks'
 import { CountUp } from './ui/CountUp'
+import { Shop } from './ui/Shop'
 
 const REWARD_TEXT: Record<RewardKind, string> = {
   magnet: 'مغناطيس! العملات جاية لك',
@@ -102,7 +103,7 @@ interface Summary {
   newBest: boolean
   mistakes: Answer[]
 }
-type Screen = 'none' | 'mistakes' | 'board' | 'teaser'
+type Screen = 'none' | 'mistakes' | 'board' | 'teaser' | 'shop'
 
 function shuffledChoices(q: RoundQuestion): { choices: string[]; order: number[] } {
   const idx = q.choices.map((_, i) => i)
@@ -139,6 +140,12 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [screen, setScreen] = useState<Screen>('none')
   const [acct, setAcct] = useState<Account | null>(() => backend.account())
+  // الطربوش والأثر على المستر حسب اللي الطالب لابسه من المحل
+  const lookKey = JSON.stringify(acct?.equipped ?? {})
+  useEffect(() => {
+    const eq = JSON.parse(lookKey) as Account['equipped']
+    gameRef.current?.setLook({ fez: eq.fez, trail: eq.trail })
+  }, [lookKey, hud.loading])
   const [starting, setStarting] = useState(false)
   // اختيار/تغيير الأيقونة من شاشة البداية
   const [pickIcon, setPickIcon] = useState(false)
@@ -427,10 +434,10 @@ export default function App() {
     const coins = hud.coins
     // النقاط والترتيب من السيرفر؛ لو النت فاصل نعرض اللي عندنا من غير ترتيب
     backend
-      .finish(won, scoreRef.current)
+      .finish(won, scoreRef.current, coins)
       .catch((e: unknown): backend.FinishResult => {
         console.warn('finish failed', e)
-        return { score: scoreRef.current, best: acct?.best ?? 0, newBest: false, rank: 0, rankBefore: 0 }
+        return { score: scoreRef.current, best: acct?.best ?? 0, newBest: false, rank: 0, rankBefore: 0, coinsAdded: 0 }
       })
       .then((r) => {
         finishingRef.current = false
@@ -617,9 +624,13 @@ export default function App() {
             <>
               <p className="hello-line">
                 <button className="avatar-btn" aria-label="غيّر شخصيتك" onClick={() => setPickIcon(true)}>
-                  <Avatar name={acct.name} icon={acct.icon} size={42} />
+                  <Avatar name={acct.name} icon={acct.icon} frame={acct.equipped.frame} size={42} />
                 </button>
                 أهلًا يا {acct.name}
+                <span className="hello-wallet">
+                  <img className="coin-ico" src={COIN_URL} alt="" draggable={false} />
+                  {num(acct.coins)}
+                </span>
                 <button
                   className="link-btn"
                   onClick={() => {
@@ -637,6 +648,9 @@ export default function App() {
                 </button>
                 <button className="secondary" onClick={() => setScreen('board')}>
                   🏆 الترتيب
+                </button>
+                <button className="secondary" onClick={() => setScreen('shop')}>
+                  🛒 المحل
                 </button>
               </div>
             </>
@@ -658,6 +672,7 @@ export default function App() {
 
       {screen === 'mistakes' && summary && <Mistakes s={summary} onBack={() => setScreen('none')} />}
       {screen === 'board' && <Board onBack={() => setScreen('none')} />}
+      {screen === 'shop' && acct && <Shop acct={acct} onBack={() => setScreen('none')} onChange={setAcct} />}
       {screen === 'teaser' && <Teaser onDone={closeTeaser} />}
       {startError && <div className="net-toast">{startError}</div>}
       {pickIcon && acct && hud.phase === 'ready' && (
@@ -784,7 +799,7 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
         <div className="stats">
           {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
           <div>
-            <img className="coin-ico" src={COIN_URL} alt="" draggable={false} /> {num(s.coins)} عملة
+            <img className="coin-ico" src={COIN_URL} alt="" draggable={false} /> {num(s.coins)} عملة اتحطت في محفظتك
           </div>
           {s.rank > 0 && (
             <div>
@@ -842,17 +857,19 @@ function Mistakes(props: { s: Summary; onBack(): void }) {
 
 // ---------- الترتيب ----------
 const AVATAR_COLORS = ['#7a1f3d', '#1d4f57', '#b5651d', '#4a5d23', '#5b3a87', '#2f6690']
-function Avatar(props: { name: string; icon?: string | null; size?: number }) {
+function Avatar(props: { name: string; icon?: string | null; frame?: string | null; size?: number }) {
   const c = AVATAR_COLORS[[...props.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AVATAR_COLORS.length]
   const size = props.size ?? 34
-  if (isIcon(props.icon)) {
-    return <img className="avatar avatar-img" src={iconUrl(props.icon)} alt="" style={{ width: size, height: size }} />
-  }
-  return (
+  const pic = isIcon(props.icon) ? (
+    <img className="avatar avatar-img" src={iconUrl(props.icon)} alt="" style={{ width: size, height: size }} />
+  ) : (
     <span className="avatar" style={{ background: c, width: size, height: size, fontSize: size * 0.48 }}>
       {[...props.name][0]}
     </span>
   )
+  // إطار من المحل (بيظهر لكل الطلبة في الترتيب)
+  if (props.frame && /^frame-[a-z]+$/.test(props.frame)) return <span className={'av-frame ' + props.frame}>{pic}</span>
+  return pic
 }
 
 function Board(props: { onBack(): void }) {
@@ -897,7 +914,7 @@ function Board(props: { onBack(): void }) {
                 e ? (
                   <div key={e.name + i} className={'pod pod-' + (i === 1 ? 1 : i === 0 ? 2 : 3) + (e.me ? ' me' : '')}>
                     <div className="medal">{i === 1 ? '🥇' : i === 0 ? '🥈' : '🥉'}</div>
-                    <Avatar name={e.name} icon={e.icon} size={i === 1 ? 54 : 44} />
+                    <Avatar name={e.name} icon={e.icon} frame={e.frame} size={i === 1 ? 54 : 44} />
                     <div className="pname">{e.name}</div>
                     <div className="pscore">{num(e.score)}</div>
                     <div className="block" />
@@ -911,7 +928,7 @@ function Board(props: { onBack(): void }) {
               {rest.map((e, i) => (
                 <div key={e.name + i} className={'row' + (e.me ? ' me' : '')}>
                   <span className="rk">{num(i + 4)}</span>
-                  <Avatar name={e.name} icon={e.icon} />
+                  <Avatar name={e.name} icon={e.icon} frame={e.frame} />
                   <span className="nm">{e.name}</span>
                   <span className="sc">{num(e.score)}</span>
                 </div>
@@ -925,7 +942,11 @@ function Board(props: { onBack(): void }) {
           {data.me ? (
             <>
               <span className="rk">{num(data.me.rank)}</span>
-              <Avatar name={backend.account()?.name ?? 'أنت'} icon={backend.account()?.icon} />
+              <Avatar
+                name={backend.account()?.name ?? 'أنت'}
+                icon={backend.account()?.icon}
+                frame={backend.account()?.equipped.frame}
+              />
               <span className="nm">ترتيبك</span>
               <span className="sc">{num(data.me.score)}</span>
             </>

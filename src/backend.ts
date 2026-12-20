@@ -3,12 +3,17 @@
 // لو مفيش إعدادات للسيرفر (VITE_SUPABASE_URL) اللعبة بتشتغل محليًا على الجهاز زي الأول (للتجربة بس).
 import { QUESTIONS, UNIT, type Level } from './content/questions'
 import * as progress from './progress'
+import { shopItem, type Equipped, type Slot } from './content/shop'
 
 export interface Account {
   name: string
   icon: string | null
   /** أعلى نقاط الأسبوع ده */
   best: number
+  /** المحفظة: العملات المتجمعة من كل الجولات */
+  coins: number
+  owned: string[]
+  equipped: Equipped
 }
 export interface RoundQuestion {
   id: string
@@ -28,10 +33,13 @@ export interface FinishResult {
   newBest: boolean
   rank: number
   rankBefore: number
+  /** العملات اللي اتضافت للمحفظة من الجولة دي */
+  coinsAdded: number
 }
 export interface BoardEntry {
   name: string
   icon: string | null
+  frame?: string | null
   score: number
   me: boolean
 }
@@ -123,15 +131,33 @@ function save(s: Stored | null): void {
     // تصفح خاص: نكمل من غير حفظ
   }
 }
-const pub = (s: Stored): Account => ({ name: s.name, icon: s.icon, best: s.best })
+const pub = (s: Stored): Account => ({
+  name: s.name,
+  icon: s.icon,
+  best: s.best,
+  coins: s.coins ?? 0,
+  owned: s.owned ?? [],
+  equipped: s.equipped ?? {},
+})
 interface AccountRow {
   token: string
   name: string
   icon: string | null
   best: number
+  coins?: number
+  owned?: string[]
+  equipped?: Equipped
 }
 function fromRow(r: AccountRow): Stored {
-  return { token: r.token, name: r.name, icon: r.icon, best: r.best ?? 0 }
+  return {
+    token: r.token,
+    name: r.name,
+    icon: r.icon,
+    best: r.best ?? 0,
+    coins: r.coins ?? 0,
+    owned: r.owned ?? [],
+    equipped: r.equipped ?? {},
+  }
 }
 
 export function account(): Account | null {
@@ -160,7 +186,7 @@ export async function login(phone: string): Promise<Account | null> {
   if (!online) {
     const local = localStorage.getItem('hg.local.name')
     if (!local) return null
-    save({ token: 'local', name: local, icon: localStorage.getItem('hg.local.icon'), best: progress.bestScore() })
+    save({ ...localWallet(), token: 'local', name: local, icon: localStorage.getItem('hg.local.icon'), best: progress.bestScore() })
     return account()
   }
   const r = await rpc<AccountRow | null>('hg_login', { p_phone: phone })
@@ -173,7 +199,7 @@ export async function register(phone: string, name: string, icon: string): Promi
   if (!online) {
     localStorage.setItem('hg.local.name', name.trim())
     localStorage.setItem('hg.local.icon', icon)
-    save({ token: 'local', name: name.trim(), icon, best: progress.bestScore() })
+    save({ ...localWallet(), token: 'local', name: name.trim(), icon, best: progress.bestScore() })
     return account()!
   }
   const r = await rpc<AccountRow>('hg_register', { p_phone: phone, p_name: name.trim(), p_icon: icon })
@@ -247,22 +273,101 @@ export async function answer(idx: number, choice: number | null): Promise<Answer
   return rpc<AnswerResult>('hg_answer', { p_token: stored.token, p_round: roundId, p_idx: idx, p_choice: choice })
 }
 
-export async function finish(won: boolean, localScore: number): Promise<FinishResult> {
+export async function finish(won: boolean, localScore: number, coins = 0): Promise<FinishResult> {
   if (!online || !stored) {
     const rankBefore = progress.myRank()
     const hadBest = progress.bestScore() > 0
     const newBest = progress.recordScore(localScore) && hadBest
     const best = progress.bestScore()
-    if (stored) save({ ...stored, best })
-    return { score: localScore, best, newBest, rank: progress.myRank(), rankBefore }
+    if (stored) {
+      save({ ...stored, best, coins: (stored.coins ?? 0) + coins })
+      saveLocalWallet()
+    }
+    return { score: localScore, best, newBest, rank: progress.myRank(), rankBefore, coinsAdded: coins }
   }
-  const r = await rpc<{ score: number; best: number; new_best: boolean; rank: number; rank_before: number }>('hg_finish', {
+  const r = await rpc<{
+    score: number
+    best: number
+    new_best: boolean
+    rank: number
+    rank_before: number
+    coins_added?: number
+    wallet?: number
+  }>('hg_finish', {
     p_token: stored.token,
     p_round: roundId,
     p_won: won,
+    p_coins: Math.max(0, Math.round(coins)),
   })
-  save({ ...stored, best: r.best })
-  return { score: r.score, best: r.best, newBest: r.new_best, rank: r.rank, rankBefore: r.rank_before }
+  save({ ...stored, best: r.best, coins: r.wallet ?? stored.coins ?? 0 })
+  return {
+    score: r.score,
+    best: r.best,
+    newBest: r.new_best,
+    rank: r.rank,
+    rankBefore: r.rank_before,
+    coinsAdded: r.coins_added ?? 0,
+  }
+}
+
+// ---------- المحل ----------
+// من غير سيرفر (تجربة محلية): المحفظة على الجهاز
+const LOCAL_WALLET = 'hg.local.wallet'
+function localWallet(): Pick<Stored, 'coins' | 'owned' | 'equipped'> {
+  try {
+    const w = JSON.parse(localStorage.getItem(LOCAL_WALLET) ?? 'null') as Pick<Stored, 'coins' | 'owned' | 'equipped'> | null
+    if (w) return { coins: w.coins ?? 0, owned: w.owned ?? [], equipped: w.equipped ?? {} }
+  } catch {
+    // نبدأ من صفر
+  }
+  return { coins: 0, owned: [], equipped: {} }
+}
+function saveLocalWallet(): void {
+  if (!stored || stored.token !== 'local') return
+  try {
+    localStorage.setItem(LOCAL_WALLET, JSON.stringify({ coins: stored.coins, owned: stored.owned, equipped: stored.equipped }))
+  } catch {
+    // تصفح خاص
+  }
+}
+
+/** يشتري صنف (لو مش عنده) ويلبسه. بيرمي ServerError('not_enough') لو العملات مش كفاية */
+export async function buy(id: string): Promise<Account> {
+  if (!stored) throw new Error('no_account')
+  const item = shopItem(id)
+  if (!item) throw new Error('bad_item')
+  if (!online) {
+    const owned = stored.owned ?? []
+    const has = owned.includes(id)
+    if (!has && (stored.coins ?? 0) < item.price) throw new ServerError('not_enough')
+    save({
+      ...stored,
+      coins: (stored.coins ?? 0) - (has ? 0 : item.price),
+      owned: has ? owned : [...owned, id],
+      equipped: { ...(stored.equipped ?? {}), [item.slot]: id },
+    })
+    saveLocalWallet()
+    return account()!
+  }
+  const r = await rpc<AccountRow>('hg_shop_buy', { p_token: stored.token, p_item: id })
+  save(fromRow(r))
+  return account()!
+}
+
+/** يلبس صنف عنده، أو يقلع (id = null) */
+export async function equip(slot: Slot, id: string | null): Promise<Account> {
+  if (!stored) throw new Error('no_account')
+  if (!online) {
+    const equipped = { ...(stored.equipped ?? {}) }
+    if (id) equipped[slot] = id
+    else delete equipped[slot]
+    save({ ...stored, equipped })
+    saveLocalWallet()
+    return account()!
+  }
+  const r = await rpc<AccountRow>('hg_shop_equip', { p_token: stored.token, p_slot: slot, p_item: id })
+  save(fromRow(r))
+  return account()!
 }
 
 // ---------- الترتيب ----------
@@ -274,6 +379,7 @@ export async function board(): Promise<BoardResult> {
       top: list.slice(0, 13).map((e) => ({
         name: e.me ? (stored?.name ?? 'أنت') : e.name,
         icon: e.me ? (stored?.icon ?? null) : null,
+        frame: e.me ? (stored?.equipped?.frame ?? null) : null,
         score: e.score,
         me: !!e.me,
       })),
