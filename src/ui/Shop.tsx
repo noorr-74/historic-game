@@ -59,10 +59,8 @@ export function Shop(props: { acct: Account; onBack(): void; onChange(a: Account
         معاك
         <img className="coin-ico" src={COIN_URL} alt="" draggable={false} />
         <b>{num(acct.coins)}</b>
-        عملة
       </div>
       <div className="page-body">
-        <p className="shop-note">العملات اللي بتلمّها في الجري بتتجمع هنا. الحاجات دي شكل بس، مالهاش دعوة بالنقاط.</p>
         {SLOTS.map((sl) => (
           <section key={sl.slot} className="shop-sec">
             <h3>
