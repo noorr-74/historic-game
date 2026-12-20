@@ -11,23 +11,8 @@ const COIN_URL = `${import.meta.env.BASE_URL}assets/cairo/coin.webp`
 /** شكل الصنف في الكارت */
 function Preview(props: { item: ShopItem }) {
   const { item } = props
-  if (item.slot === 'fez') {
-    return (
-      <span className="pv-fez" style={{ ['--c' as string]: item.color }}>
-        <span className="pv-fez-tassel" />
-        {item.id === 'fez-green' && <span className="pv-fez-star">★</span>}
-      </span>
-    )
-  }
-  if (item.slot === 'trail') {
-    const glyph = item.id === 'trail-stars' ? '★' : item.id === 'trail-papyrus' ? '📜' : '✦'
-    return (
-      <span className="pv-trail" style={{ color: item.color }}>
-        {glyph}
-        <span>{glyph}</span>
-        <span>{glyph}</span>
-      </span>
-    )
+  if (item.slot !== 'frame') {
+    return <img className="pv-icon" src={`${import.meta.env.BASE_URL}assets/shop/${item.id}-icon.webp`} alt="" draggable={false} />
   }
   return <img className="pv-frame" src={`${import.meta.env.BASE_URL}assets/shop/${item.id}.webp`} alt="" draggable={false} />
 }

@@ -3,50 +3,75 @@
 import * as THREE from 'three'
 import { shopItem } from '../content/shop'
 
+const SHOP_URL = `${import.meta.env.BASE_URL}assets/shop/`
+const texLoader = new THREE.TextureLoader()
+const texCache = new Map<string, THREE.Texture>()
+function shopTex(file: string): THREE.Texture {
+  let t = texCache.get(file)
+  if (!t) {
+    t = texLoader.load(SHOP_URL + file)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    texCache.set(file, t)
+  }
+  return t
+}
+
 // ---------- الطربوش ----------
-/** طربوش مقلوب (مخروط ناقص) بشرّابة سودا، والأخضر عليه نجمة دهبي */
+// صورة الطربوش من ورا (شات، أمر 019، 1024 بكسل): الجسم من صف 165 لـ 890، عرضه فوق ~500 وتحت ~800.
+// بنعمل مخروط ناقص بنفس النِّسب ونلزق الصورة عليه بإسقاط مستوي من ورا، فيبان زي الرسمة بالظبط
+// والكاميرا وراه، ويفضل مجسّم بيتحرك مع الراس.
+const FEZ_TOP = 165
+const FEZ_BOTTOM = 890
+const FEZ_R_TOP = 250
+const FEZ_R_BOTTOM = 400
+// ألوان الغطا اللي فوق (من الصورة)
+const FEZ_CAP: Record<string, string> = {
+  'fez-red': '#a60e2a',
+  'fez-black': '#26262b',
+  'fez-green': '#14603a',
+  'fez-gold': '#c98f12',
+}
+
+/** طربوش بصورة شات. الوحدة: بكسل الصورة، والراس بيصغّره بعدين */
 function buildFez(id: string): THREE.Group {
-  const item = shopItem(id)
   const g = new THREE.Group()
   g.name = 'fez'
-  const color = new THREE.Color(item?.color ?? '#b3202c')
-  const gold = id === 'fez-gold'
-  const mat = new THREE.MeshLambertMaterial({ color, emissive: gold ? new THREE.Color('#5a3a00') : new THREE.Color(0) })
-  // الأبعاد بوحدة «عرض الراس» = 1
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.34, 0.42, 28, 1), mat)
-  body.position.y = 0.21
-  g.add(body)
-  // الغطا فوق أغمق شوية
-  const capMat = new THREE.MeshLambertMaterial({ color: color.clone().multiplyScalar(0.8) })
-  const cap = new THREE.Mesh(new THREE.CircleGeometry(0.27, 28), capMat)
+  const h = FEZ_BOTTOM - FEZ_TOP
+  const geo = new THREE.CylinderGeometry(FEZ_R_TOP, FEZ_R_BOTTOM, h, 40, 6, true)
+  geo.translate(0, h / 2, 0)
+  // UV بالإسقاط من ورا (+z): x الصورة = 512 + x، وy الصورة = FEZ_BOTTOM - y
+  const p = geo.attributes.position
+  const uv = geo.attributes.uv
+  for (let i = 0; i < p.count; i++) uv.setXY(i, (512 + p.getX(i)) / 1024, 1 - (FEZ_BOTTOM - p.getY(i)) / 1024)
+  uv.needsUpdate = true
+  const side = new THREE.MeshLambertMaterial({
+    map: shopTex(`${id}-back.webp`),
+    emissive: new THREE.Color(0xffffff),
+    emissiveIntensity: 0.22,
+    emissiveMap: shopTex(`${id}-back.webp`),
+  })
+  g.add(new THREE.Mesh(geo, side))
+  const cap = new THREE.Mesh(new THREE.CircleGeometry(FEZ_R_TOP, 40), new THREE.MeshLambertMaterial({ color: FEZ_CAP[id] ?? '#a60e2a' }))
   cap.rotation.x = -Math.PI / 2
-  cap.position.y = 0.421
+  cap.position.y = h
   g.add(cap)
-  // الشرّابة: زر في النص وخيط نازل ورا
-  const black = new THREE.MeshLambertMaterial({ color: 0x141414 })
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), black)
-  knob.position.y = 0.43
+  // زر الشرّابة فوق (الخيط نفسه مرسوم في الصورة على الضهر)
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(34, 12, 8), new THREE.MeshLambertMaterial({ color: 0x151515 }))
+  knob.position.set(0, h + 10, 0)
   g.add(knob)
-  const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.055, 0.3, 10), black)
-  tassel.position.set(0, 0.29, 0.3)
-  tassel.rotation.x = 0.25
-  g.add(tassel)
   if (id === 'fez-green') {
     const shape = new THREE.Shape()
     for (let i = 0; i < 10; i++) {
-      const r = i % 2 ? 0.045 : 0.1
-      const a = Math.PI / 2 + (i * Math.PI) / 5
-      if (i === 0) shape.moveTo(Math.cos(a) * r, Math.sin(a) * r)
-      else shape.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      const r = i % 2 ? 48 : 110
+      const ang = Math.PI / 2 + (i * Math.PI) / 5
+      if (i === 0) shape.moveTo(Math.cos(ang) * r, Math.sin(ang) * r)
+      else shape.lineTo(Math.cos(ang) * r, Math.sin(ang) * r)
     }
-    const star = new THREE.Mesh(
-      new THREE.ShapeGeometry(shape),
-      new THREE.MeshBasicMaterial({ color: 0xf2c94c, side: THREE.DoubleSide }),
-    )
+    const star = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0xf2c94c, side: THREE.DoubleSide }))
     // على الوش اللي قدام (المستر بيبص ناحية -z)
-    star.position.set(0, 0.22, -0.31)
+    star.position.set(0, h * 0.45, -(FEZ_R_TOP + FEZ_R_BOTTOM) / 2 - 4)
     star.rotation.y = Math.PI
-    star.rotation.x = 0.16
     g.add(star)
   }
   return g
@@ -68,7 +93,7 @@ export function setFez(head: THREE.Object3D | undefined, id: string | null | und
   const b = geo.boundingBox!
   const size = b.getSize(new THREE.Vector3())
   const fez = buildFez(id)
-  const w = size.x * 1.08
+  const w = (size.x * 0.74) / (2 * FEZ_R_BOTTOM)
   fez.scale.setScalar(w)
   fez.position.set((b.min.x + b.max.x) / 2, b.max.y - size.y * 0.1, (b.min.z + b.max.z) / 2 + size.z * 0.06)
   // مايل لورا سنة زي الطربوش في اللوجو
@@ -77,49 +102,11 @@ export function setFez(head: THREE.Object3D | undefined, id: string | null | und
 }
 
 // ---------- الأثر ----------
-function canvasTex(draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const cv = document.createElement('canvas')
-  cv.width = cv.height = 64
-  draw(cv.getContext('2d')!)
-  const t = new THREE.CanvasTexture(cv)
-  t.colorSpace = THREE.SRGBColorSpace
-  return t
-}
+// حتت الأثر: صور شات (أمر 019)
 const TEX: Record<string, () => THREE.Texture> = {
-  'trail-dust': () =>
-    canvasTex((c) => {
-      const g = c.createRadialGradient(32, 32, 2, 32, 32, 30)
-      g.addColorStop(0, 'rgba(255,236,150,1)')
-      g.addColorStop(0.5, 'rgba(242,180,41,0.75)')
-      g.addColorStop(1, 'rgba(242,180,41,0)')
-      c.fillStyle = g
-      c.fillRect(0, 0, 64, 64)
-    }),
-  'trail-stars': () =>
-    canvasTex((c) => {
-      c.fillStyle = '#ffe680'
-      c.strokeStyle = '#c98a00'
-      c.lineWidth = 3
-      c.beginPath()
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 ? 11 : 28
-        const a = -Math.PI / 2 + (i * Math.PI) / 5
-        c.lineTo(32 + Math.cos(a) * r, 33 + Math.sin(a) * r)
-      }
-      c.closePath()
-      c.fill()
-      c.stroke()
-    }),
-  'trail-papyrus': () =>
-    canvasTex((c) => {
-      c.fillStyle = '#ead9a6'
-      c.strokeStyle = '#9b7a3c'
-      c.lineWidth = 2
-      c.fillRect(12, 6, 40, 52)
-      c.strokeRect(12, 6, 40, 52)
-      c.fillStyle = '#7a5a2a'
-      for (let y = 16; y < 52; y += 8) c.fillRect(18, y, 22 + ((y * 7) % 9), 2)
-    }),
+  'trail-dust': () => shopTex('bit-dust.webp'),
+  'trail-stars': () => shopTex('bit-star.webp'),
+  'trail-papyrus': () => shopTex('bit-papyrus.webp'),
 }
 
 interface Bit {
@@ -143,7 +130,6 @@ export class Trail {
     if (next === this.id) return
     this.clear()
     this.id = next
-    this.mat?.map?.dispose()
     this.mat?.dispose()
     this.mat = next ? new THREE.SpriteMaterial({ map: TEX[next](), transparent: true, depthWrite: false }) : null
   }
