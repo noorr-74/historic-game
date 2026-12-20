@@ -482,3 +482,13 @@ body {
 .shop-item button { font-size: 17px; line-height: 1.4; }
 .shop-short { font-size: 14px; }
 .shop-msg { font-size: 18px; }
+
+/* الترتيب بنفس خط المحل (عارف رقعة)، والأرقام بالخط العادي عشان تبان واضحة */
+.page.board .page-head h2, .board-sub, .honor-title, .pod .pname, .row .nm, .my-rank .nm, .page.board .empty {
+  font-family: "Aref Ruqaa", "Segoe UI", Tahoma, sans-serif; font-weight: 700;
+}
+.page.board .page-head h2 { font-size: 28px; line-height: 1.3; }
+.board-sub { font-size: 17px; }
+.honor-title { font-size: 24px; }
+.pod .pname { font-size: 18px; line-height: 1.5; }
+.row .nm, .my-rank .nm { font-size: 18px; line-height: 1.4; }
