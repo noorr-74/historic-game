@@ -466,19 +466,11 @@ body {
 .pv-trail { font-size: 28px; line-height: 1; text-shadow: 0 1px 2px #0006; }
 .pv-trail span { font-size: 20px; opacity: 0.7; }
 .pv-trail span + span { font-size: 14px; opacity: 0.45; }
-/* معاينة الإطار: دايرة فاضية بنفس شكل الإطار */
-.pv-frame { display: block; width: 52px; height: 52px; border-radius: 50%; background: #e8dcc0; }
+/* معاينة الإطار (صورة شات، أمر 018) */
+.pv-frame { display: block; width: 58px; height: 58px; pointer-events: none; }
 
-/* ---------- إطار صورة الطالب (لحد ما صور شات توصل: حلقات بالـ CSS) ---------- */
-.av-frame { display: inline-grid; place-items: center; flex: none; border-radius: 50%; padding: 3px; }
-.av-frame > .avatar { border-width: 1px; }
-.frame-silver, .pv-frame.frame-silver { background: conic-gradient(#f4f6f8, #9aa3ad, #ffffff, #8d96a0, #f4f6f8); box-shadow: 0 0 0 1px #6d757e, 0 1px 4px #0005; }
-.frame-gold, .pv-frame.frame-gold { background: conic-gradient(#fff1b0, #d18f0c, #ffe27a, #b87905, #fff1b0); box-shadow: 0 0 0 1px #8a5a00, 0 0 8px #f2b42999; padding: 4px; }
-.frame-pharaoh, .pv-frame.frame-pharaoh {
-  background: repeating-conic-gradient(#1aa3a3 0 15deg, #f2b429 15deg 30deg, #10467a 30deg 45deg);
-  box-shadow: 0 0 0 2px #f2b429, 0 0 10px #1aa3a399; padding: 4px;
-}
-.pv-frame.frame-silver, .pv-frame.frame-gold, .pv-frame.frame-pharaoh {
-  -webkit-mask: radial-gradient(circle, transparent 17px, #000 18px); mask: radial-gradient(circle, transparent 17px, #000 18px);
-}
+/* ---------- إطار صورة الطالب: الصورة في النص والإطار فوقها ---------- */
+.av-frame { position: relative; display: inline-grid; place-items: center; flex: none; }
+.av-frame > .avatar { border-width: 1px; box-shadow: none; }
+.av-frame-img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: drop-shadow(0 1px 2px #0005); }
 .hello-wallet { display: inline-flex; align-items: center; gap: 3px; font-weight: 900; color: #f2b429; text-shadow: 0 1px 2px #000a; }

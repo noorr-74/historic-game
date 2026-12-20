@@ -290,6 +290,12 @@ function inpaint(d: Uint8ClampedArray, w: number, boxes: Array<[number, number, 
   return fixed
 }
 
+// الحنطور (أمر 018): صورتين للجري. من غير killGray عشان الحصان أبيض/رمادي فاتح
+const HANTOUR: typeof WORLD = [
+  ['hantour-1', 'all', 0.88],
+  ['hantour-2', 'all', 0.88],
+]
+
 async function world(): Promise<void> {
   await keyed(WORLD, 'world-src', 'world')
 }
@@ -463,6 +469,7 @@ try {
   if (jobs.includes('scenes')) await scenes()
   if (jobs.includes('world')) await world()
   if (jobs.includes('round')) await round()
+  if (jobs.includes('hantour')) await keyed(HANTOUR, 'world-src', 'world')
   log('تم.')
 } catch (e) {
   log('خطأ: ' + String(e))

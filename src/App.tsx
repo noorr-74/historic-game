@@ -868,7 +868,16 @@ function Avatar(props: { name: string; icon?: string | null; frame?: string | nu
     </span>
   )
   // إطار من المحل (بيظهر لكل الطلبة في الترتيب)
-  if (props.frame && /^frame-[a-z]+$/.test(props.frame)) return <span className={'av-frame ' + props.frame}>{pic}</span>
+  if (props.frame && /^frame-[a-z]+$/.test(props.frame)) {
+    // فتحة الإطار 74% من الصورة، فالإطار أكبر من الصورة بحوالي 36%
+    const box = Math.round(size * 1.36)
+    return (
+      <span className="av-frame" style={{ width: box, height: box }}>
+        {pic}
+        <img className="av-frame-img" src={`${import.meta.env.BASE_URL}assets/shop/${props.frame}.webp`} alt="" draggable={false} />
+      </span>
+    )
+  }
   return pic
 }
 

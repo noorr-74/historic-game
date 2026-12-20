@@ -29,7 +29,7 @@ function Preview(props: { item: ShopItem }) {
       </span>
     )
   }
-  return <span className={'pv-frame ' + item.id} />
+  return <img className="pv-frame" src={`${import.meta.env.BASE_URL}assets/shop/${item.id}.webp`} alt="" draggable={false} />
 }
 
 export function Shop(props: { acct: Account; onBack(): void; onChange(a: Account): void }) {

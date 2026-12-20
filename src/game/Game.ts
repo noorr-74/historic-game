@@ -147,8 +147,8 @@ const UNDER_OVER_SECONDS = 0.75
 const HANTOUR_CHANCE = 0.12
 const HANTOUR_EXTRA_SPEED = 9
 const HANTOUR_BELL_SECONDS = 1.3
-// رسمة الحنطور (أمر 018 من شات): لحد ما توصل بيتعرض شكل مؤقت
-const HANTOUR_FRAMES: string[] = []
+// رسمة الحنطور (أمر 018 من شات): صورتين بيتبدلوا عشان الحصان يبان بيجري (لو فضيت القايمة يرجع الشكل المؤقت)
+const HANTOUR_FRAMES: string[] = ['world/hantour-1.webp', 'world/hantour-2.webp']
 // سرعة تبدّل ألوان السماء والإضاءة بين مراحل اليوم (لكل ثانية؛ ~5 ثوانٍ للانتقال)
 const ENV_LERP = 0.7
 const INVULN_SECONDS = 2
@@ -383,7 +383,8 @@ function buildObstacle(kind: ObstacleKind): THREE.Object3D {
     g.add(buildShadow(3.4, 2.0, 0.04, 0.85))
     if (HANTOUR_FRAMES.length) {
       const frames = HANTOUR_FRAMES.map((f, i) => {
-        const s = sprite(f, 3.9, 0.04, 2.6, true)
+        // الصورة 3:2 والرسمة 85% من ارتفاعها، وحوافرها عند 3.3% من تحت
+        const s = sprite(f, 5.0, 0.033, 5.0 * (2 / 3), true)
         s.visible = i === 0
         g.add(s)
         return s
