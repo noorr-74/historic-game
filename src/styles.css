@@ -504,3 +504,6 @@ body {
 .pause-info { font-size: 20px; line-height: 1.6; }
 .pause-screen button { font-size: 21px; line-height: 1.3; }
 .pause-screen .pause-resume { font-size: 28px; }
+/* زراير شاشة البداية (ابدأ، الترتيب، المحل) بنفس خط المحل */
+.start-buttons button { font-family: "Aref Ruqaa", "Segoe UI", Tahoma, sans-serif; font-weight: 700; font-size: 21px; line-height: 1.3; }
+.start-buttons button:first-child { font-size: 25px; }
