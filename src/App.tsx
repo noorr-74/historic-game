@@ -676,6 +676,9 @@ export default function App() {
                   🛒 المحل
                 </button>
               </div>
+              <p className="credits" dir="ltr">
+                developed by <b>Noorr</b> || <b>Belal</b>
+              </p>
             </>
           ) : (
             <Login onDone={setAcct} />
