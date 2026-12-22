@@ -444,13 +444,13 @@ begin
         from weekly_best w join students st on st.id = w.student_id
         where w.week_start = wk
       ) t where t.rn <= 3),
-    -- إحصائيات الأسبوع من الإجابات (السؤال اللي اتعرض ومتجاوبش مش محسوب)
+    -- إحصائيات الأسبوع من الإجابات (السؤال اللي اتعرض ومتجاوبش مش محسوب، ولا الأسئلة التجريبية القديمة)
     'summary', (select jsonb_build_object(
           'students', count(distinct r.student_id),
           'rounds', count(distinct r.id) filter (where r.finished_at is not null),
           'answered', count(a.idx) filter (where a.ok is not null),
           'correct', count(a.idx) filter (where a.ok))
-      from rounds r left join answers a on a.round_id = r.id
+      from rounds r left join answers a on a.round_id = r.id and a.question_id ~ '^u[0-9]+-l[0-9]+-'
       where hg_week_start(r.started_at) = wk),
     -- لكل درس (u1-l1 ...): عدد الإجابات والصح
     'lessons', (select coalesce(jsonb_agg(jsonb_build_object('lesson', l, 'answered', n, 'correct', c) order by l), '[]')
