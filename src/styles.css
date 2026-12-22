@@ -83,7 +83,7 @@ body {
 }
 /* شاشة البداية: العنوان والزر في الأسفل ليبقى وجه المدرس ظاهرًا في الكادر */
 .overlay.ready {
-  justify-content: flex-end; padding-bottom: 12%;
+  justify-content: flex-end; padding-bottom: max(12%, 62px);
   background: linear-gradient(to bottom, #0000 35%, #000c 100%);
 }
 .overlay h1 { margin: 0; font-size: 34px; }
@@ -526,9 +526,10 @@ body {
   background: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20160%2014%22%3E%3Cg%20stroke%3D%22%23c9971f%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%3E%3Cpath%20d%3D%22M8%207H62M98%207H152%22%2F%3E%3C%2Fg%3E%3Ccircle%20cx%3D%2266%22%20cy%3D%227%22%20r%3D%222%22%20fill%3D%22%23c9971f%22%2F%3E%3Ccircle%20cx%3D%2294%22%20cy%3D%227%22%20r%3D%222%22%20fill%3D%22%23c9971f%22%2F%3E%3Crect%20x%3D%2274%22%20y%3D%22-1%22%20width%3D%2212%22%20height%3D%2212%22%20transform%3D%22rotate(45%2080%207)%22%20fill%3D%22%231d4f57%22%2F%3E%3Ccircle%20cx%3D%2280%22%20cy%3D%227%22%20r%3D%222.6%22%20fill%3D%22%23e2b23a%22%2F%3E%3C%2Fsvg%3E") center / contain no-repeat;
 }
 
-/* سطر المطوّرين تحت زراير البداية */
-.credits {
-  margin: 10px 0 0; font-family: "Segoe UI", Tahoma, sans-serif; font-size: 13px; letter-spacing: 0.3px;
+/* سطر المطوّرين في آخر شاشة البداية وشاشة الدخول */
+.overlay .credits {
+  position: absolute; left: 0; right: 0; bottom: 10px; margin: 0; text-align: center; pointer-events: none;
+  font-family: "Segoe UI", Tahoma, sans-serif; font-size: 11px; letter-spacing: 0.3px;
   color: #fff; opacity: 0.85; text-shadow: 0 1px 3px #000c;
 }
-.credits b { color: #f2b429; font-weight: 800; }
+.overlay .credits b { color: #f2b429; font-weight: 800; }

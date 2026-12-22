@@ -676,13 +676,13 @@ export default function App() {
                   🛒 المحل
                 </button>
               </div>
-              <p className="credits" dir="ltr">
-                developed by <b>Noorr</b> || <b>Belal</b>
-              </p>
             </>
           ) : (
             <Login onDone={setAcct} />
           )}
+          <p className="credits" dir="ltr">
+            Developed by <b>Noorr</b> || <b>Belal</b>
+          </p>
         </div>
       )}
 
