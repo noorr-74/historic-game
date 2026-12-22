@@ -53,6 +53,7 @@ interface HardRow {
 }
 interface ErrorRow {
   msg: string
+  ver: string | null
   place: string | null
   n: number
   last: string
@@ -327,10 +328,12 @@ function Lessons(props: { rows: LessonRow[] }) {
   )
 }
 
-// رسايل الأخطاء اللي اللعبة بتسجلها (src/errors.ts) بكلام مفهوم: العنوان، وإيه اللي الطالب شافه
-const ERROR_KINDS: [RegExp, string, string][] = [
-  [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.'],
-  [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.'],
+// رسايل الأخطاء اللي اللعبة بتسجلها (src/errors.ts) بكلام مفهوم: العنوان، وإيه اللي الطالب شافه، ووقت الحل
+// (لما نحل عطل نكتب وقت الحل هنا). رقم نسخة اللعبة هو وقت بنائها، فلو العطل ظهر في نسخة أحدث من الحل يبقى رجع.
+const LOAD_FIX = '2026-12-22T22:06:00Z'
+const ERROR_KINDS: [RegExp, string, string, string?][] = [
+  [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
+  [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
   [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. الحل إن الطالب يقفل اللعبة ويفتحها تاني.'],
   [/^finish rejected/, 'نتيجة جولة ما اتحفظتش', 'السيرفر رفض نتيجة الجولة، فنقاطها ممكن ما تكونش اتحسبت.'],
 ]
@@ -338,6 +341,9 @@ const ERROR_KINDS: [RegExp, string, string][] = [
 interface ErrorGroup {
   title: string
   hint: string
+  fixedAt?: string
+  /** وقت بناء أحدث نسخة ظهر فيها العطل */
+  built: number
   n: number
   last: string
   android: number
@@ -352,11 +358,12 @@ function groupErrors(rows: ErrorRow[]): ErrorGroup[] {
   for (const r of rows) {
     const kind = ERROR_KINDS.find(([re]) => re.test(r.msg))
     const key = kind ? kind[1] : r.msg
+    const built = parseInt(r.ver ?? '', 36) || Date.parse(r.last)
     const raw = r.place ? `${r.msg} (${r.place})` : r.msg
     const g = groups.get(key)
     if (!g) {
       const [title, hint] = kind ? [kind[1], kind[2]] : ['خطأ في اللعبة', 'خطأ مش معروف. ابعت التفاصيل للمبرمج.']
-      groups.set(key, { title, hint, n: r.n, last: r.last, android: r.android, ios: r.ios, pc: r.pc, raw: [raw] })
+      groups.set(key, { title, hint, fixedAt: kind?.[3], built, n: r.n, last: r.last, android: r.android, ios: r.ios, pc: r.pc, raw: [raw] })
       continue
     }
     g.n += r.n
@@ -364,10 +371,13 @@ function groupErrors(rows: ErrorRow[]): ErrorGroup[] {
     g.ios += r.ios
     g.pc += r.pc
     g.raw.push(raw)
+    g.built = Math.max(g.built, built)
     if (Date.parse(r.last) > Date.parse(g.last)) g.last = r.last
   }
-  return [...groups.values()].sort((a, b) => b.n - a.n)
+  // اللي لسه ما اتحلش الأول
+  return [...groups.values()].sort((a, b) => Number(isFixed(a)) - Number(isFixed(b)) || b.n - a.n)
 }
+const isFixed = (g: ErrorGroup): boolean => !!g.fixedAt && g.built < Date.parse(g.fixedAt)
 
 function TechErrors(props: { rows: ErrorRow[] }) {
   const groups = groupErrors(props.rows)
@@ -381,10 +391,18 @@ function TechErrors(props: { rows: ErrorRow[] }) {
           {groups.map((g) => (
             <li key={g.raw[0]}>
               <div className="t-row">
-                <strong>{g.title}</strong>
+                <strong>
+                  {g.title}{' '}
+                  {isFixed(g) ? (
+                    <span className="t-tag t-tag-good">اتحل</span>
+                  ) : (
+                    <span className="t-tag t-tag-bad">{g.fixedAt ? 'رجع بعد الحل' : 'لسه ما اتحلش'}</span>
+                  )}
+                </strong>
                 <b className="t-wrong">{g.n === 1 ? 'مرة واحدة' : g.n === 2 ? 'مرتين' : `${num(g.n)} ${g.n <= 10 ? 'مرات' : 'مرة'}`}</b>
               </div>
               <p>{g.hint}</p>
+              {isFixed(g) && <p className="t-fixed">اتحل يوم {fmtDate(g.fixedAt!)}، وما ظهرش تاني من بعدها.</p>}
               <small>
                 آخر مرة {fmtDate(g.last)}
                 {g.android > 0 && ` • أندرويد ${num(g.android)}`}

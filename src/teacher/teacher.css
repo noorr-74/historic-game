@@ -55,6 +55,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 
 /* الأسئلة */
 .t-errors { list-style: none; margin: 0; padding: 0; }
+.t-errors .t-fixed { color: #0d5f45; }
 .t-errors summary { width: fit-content; margin-top: 6px; font-size: 13px; color: #2450a4; cursor: pointer; }
 .t-errors code { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #edf1f7; font-size: 12px; overflow-wrap: anywhere; }
 .t-hard { margin: 0; padding: 0 22px 0 0; }

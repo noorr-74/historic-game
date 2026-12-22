@@ -484,6 +484,8 @@ begin
     -- الأعطال الفنية اللي اتسجلت في الأسبوع (من غير أي بيانات عن الطالب)، الأكتر تكرارًا الأول
     'errors', (select coalesce(jsonb_agg(jsonb_build_object(
           'msg', e.msg, 'place', e.place, 'n', e.n, 'last', e.last,
+          -- أحدث نسخة من اللعبة ظهر فيها العطل (من كل الأسابيع): اللوحة بتعرف منها اتحل ولا لسه
+          'ver', (select max(c.ver collate "C") from client_errors c where c.msg = e.msg),
           'android', e.android, 'ios', e.ios, 'pc', e.n - e.android - e.ios)
           order by e.n desc, e.last desc), '[]')
       from (

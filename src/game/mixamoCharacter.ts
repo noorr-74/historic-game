@@ -10,6 +10,8 @@ import { withRetry } from './retry'
 export interface MixamoCharacter {
   /** المجموعة الجاهزة للإضافة للمشهد؛ القدمان عند y=0 والوجه ناحية -z */
   root: THREE.Group
+  /** أجزاء ما اتحمّلتش (الرأس، اليدين...) واتعوّضت بشكل أبسط؛ فاضية = الشخصية كاملة */
+  missing: string[]
   mixer: THREE.AnimationMixer
   actions: Record<string, THREE.AnimationAction>
   bone(name: string): THREE.Bone | undefined
@@ -869,6 +871,7 @@ fbxManager.setURLModifier((url) => (/\.(png|jpe?g|tga|bmp)(\?|$)/i.test(url) && 
 
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
   const loader = new FBXLoader(fbxManager)
+  const missing: string[] = []
   const [fbx, front, back, uvTex] = await Promise.all([
     withRetry(() => loader.loadAsync(opts.model)),
     loadFigureImage(opts.frontImage),
@@ -876,6 +879,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     opts.uvTexture
       ? withRetry(() => new THREE.TextureLoader().loadAsync(opts.uvTexture!)).catch((e) => {
           console.warn('uv texture failed, falling back to vertex colours', e)
+          missing.push('uv texture')
           return null
         })
       : Promise.resolve(null),
@@ -906,6 +910,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
       await applyBodyTexture(meshes[0], opts.body)
     } catch (e) {
       console.warn('body texture failed, keeping vertex colours', e)
+      missing.push('body')
     }
   }
   if (opts.hands && meshes.length) {
@@ -913,6 +918,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
       await attachHands(fbx, meshes[0], opts.hands)
     } catch (e) {
       console.warn('hand models failed, keeping the original hands', e)
+      missing.push('hands')
     }
   }
   if (opts.head && meshes.length) {
@@ -920,6 +926,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
       await attachHead(fbx, meshes[0], opts.head)
     } catch (e) {
       console.warn('hd head failed, keeping the original head', e)
+      missing.push('head')
       opts.head = undefined
     }
   }
@@ -988,6 +995,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
   const tmp = new THREE.Euler()
   const character: MixamoCharacter = {
     root: wrapper,
+    missing,
     mixer,
     actions,
     bone: (name) => fbx.getObjectByName(`mixamorig${name}`) as THREE.Bone | undefined,

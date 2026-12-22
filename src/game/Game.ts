@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
-import { loadMixamoCharacter, type MixamoCharacter } from './mixamoCharacter'
+import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
 
@@ -463,6 +463,42 @@ export class Game {
     this.pendingModels = Math.max(0, this.pendingModels - 1)
     this.emit(true)
   }
+  private disposed = false
+  // يحمّل شخصية ويركّبها. لو النت قطع (أو جزء منها وقع) اللعبة بتفتح بالشكل البديل، ونفضل نحاول في الخلفية
+  // لحد ما تكمل، فتتبدّل لوحدها. المحاولات دي وإحنا برّه الجري بس، عشان تجهيز الموديل ما يقطّعش اللعب.
+  // العطل بيتسجل لو فضل واقع بعد كذا محاولة والنت شغال، يعني مش مجرد قطع لحظة.
+  private loadModel(name: string, opts: MixamoOptions, attach: (m: MixamoCharacter) => void): void {
+    const MAX_TRIES = 8
+    const LOG_AT = 4
+    let tries = 0
+    let best = Infinity
+    const attempt = async (): Promise<void> => {
+      tries++
+      let problem: string
+      try {
+        const m = await loadMixamoCharacter({ ...opts })
+        if (this.disposed) return
+        if (m.missing.length < best) {
+          best = m.missing.length
+          attach(m)
+        }
+        if (!m.missing.length) return
+        problem = 'missing ' + m.missing.join(', ')
+      } catch (e) {
+        problem = String((e as Error)?.message ?? e)
+      }
+      console.warn(`${name} model failed (try ${tries})`, problem)
+      if (tries === LOG_AT) logError(`${name} model failed: ${problem}`, 'Game.loadModels')
+      if (tries < MAX_TRIES) window.setTimeout(again, 4000)
+    }
+    const again = (): void => {
+      if (this.disposed) return
+      const idle = this.phase === 'ready' || this.phase === 'over' || this.phase === 'complete'
+      if (!idle || !navigator.onLine) window.setTimeout(again, 1500)
+      else void attempt()
+    }
+    void attempt().finally(() => this.modelDone())
+  }
   private fillLight = new THREE.DirectionalLight(0xfff2e0, 0)
   private introTurn = Math.PI
   private introW = 1
@@ -573,7 +609,7 @@ export class Game {
     this.scene.add(this.player.root)
     this.scene.add(this.ali.root)
     const base = import.meta.env.BASE_URL
-    loadMixamoCharacter({
+    this.loadModel('ali', {
       model: `${base}assets/models/ali/ali.fbx`,
       animations: {
         run: `${base}assets/models/anims/run.json`,
@@ -584,19 +620,14 @@ export class Game {
       backImage: `${base}assets/models/ali/back.webp`,
       face: { src: `${base}assets/models/ali/face.webp`, offset: [312, 0], figureBox: [28, 32, 996, 1502] },
       height: 2.3,
+    }, (m) => {
+      if (this.aliModel) this.scene.remove(this.aliModel.root)
+      this.aliModel = m
+      this.scene.add(m.root)
+      this.ali.body.visible = false
+      m.play('idle', 0)
     })
-      .then((m) => {
-        this.aliModel = m
-        this.scene.add(m.root)
-        this.ali.body.visible = false
-        m.play('idle', 0)
-      })
-      .catch((e) => {
-        console.warn('ali model failed, keeping the placeholder', e)
-        logError('ali model failed: ' + String((e as Error)?.message ?? e), 'Game.loadModels')
-      })
-      .finally(() => this.modelDone())
-    loadMixamoCharacter({
+    this.loadModel('teacher', {
       model: `${base}assets/models/teacher/teacher-uv.fbx`,
       uvTexture: `${base}assets/models/teacher/body-uv.webp`,
       animations: {
@@ -630,19 +661,15 @@ export class Game {
         right: `${base}assets/models/teacher/head-right.webp`,
       },
       height: 2.15,
+    }, (m) => {
+      if (this.playerModel) this.scene.remove(this.playerModel.root)
+      this.playerModel = m
+      this.playerAnim = '' // عشان الحركة الحالية تبدأ على الموديل الجديد
+      this.scene.add(m.root)
+      this.player.body.visible = false
+      m.play('idle', 0)
+      setFez(m.root.getObjectByName('head-hd'), this.look.fez)
     })
-      .then((m) => {
-        this.playerModel = m
-        this.scene.add(m.root)
-        this.player.body.visible = false
-        m.play('idle', 0)
-        setFez(m.root.getObjectByName('head-hd'), this.look.fez)
-      })
-      .catch((e) => {
-        console.warn('teacher model failed, keeping the placeholder', e)
-        logError('teacher model failed: ' + String((e as Error)?.message ?? e), 'Game.loadModels')
-      })
-      .finally(() => this.modelDone())
     // كرة الدرع: شفافة سماوية بقطر يناسب طول المدرس مع هامش صغير
     this.shieldMesh = new THREE.Mesh(
       new THREE.SphereGeometry(1.3, 24, 18),
@@ -668,6 +695,7 @@ export class Game {
   }
 
   dispose(): void {
+    this.disposed = true
     cancelAnimationFrame(this.raf)
     this.resizeObserver.disconnect()
     this.container.removeEventListener('pointerdown', this.onPointerDown)
