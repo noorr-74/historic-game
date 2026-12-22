@@ -480,7 +480,19 @@ begin
         from answers a join rounds r on r.id = a.round_id
         where a.question_id = h.id and hg_week_start(r.started_at) = wk and a.ok = false and a.chosen is not null
         group by a.chosen order by count(*) desc, a.chosen limit 1
-      ) tw on true)
+      ) tw on true),
+    -- الأعطال الفنية اللي اتسجلت في الأسبوع (من غير أي بيانات عن الطالب)، الأكتر تكرارًا الأول
+    'errors', (select coalesce(jsonb_agg(jsonb_build_object(
+          'msg', e.msg, 'place', e.place, 'n', e.n, 'last', e.last,
+          'android', e.android, 'ios', e.ios, 'pc', e.n - e.android - e.ios)
+          order by e.n desc, e.last desc), '[]')
+      from (
+        select msg, max(place) place, count(*) n, max(at) last,
+               count(*) filter (where ua ~ 'Android') android,
+               count(*) filter (where ua ~ 'iPhone|iPad|iPod') ios
+        from client_errors where hg_week_start(at) = wk
+        group by msg order by count(*) desc, max(at) desc limit 30
+      ) e)
   );
 end $$;
 

@@ -51,7 +51,17 @@ interface HardRow {
   top_wrong: number | null
   top_wrong_n: number
 }
+interface ErrorRow {
+  msg: string
+  place: string | null
+  n: number
+  last: string
+  android: number
+  ios: number
+  pc: number
+}
 interface Report {
+  errors: ErrorRow[]
   summary: { students: number; rounds: number; answered: number; correct: number }
   lessons: LessonRow[]
   hard: HardRow[]
@@ -270,6 +280,7 @@ function Panel() {
       <button className="t-excel" disabled={busy || report.students.length === 0} onClick={() => void downloadExcel(report)}>
         تنزيل Excel
       </button>
+      <TechErrors rows={report.errors} />
       <p className="t-note">
         عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة. كل طالب متسجل مرة واحدة برقم
         موبايله. ملف Excel فيه كل الطلبة، مرتبين بنقاط الأسبوع ده.
@@ -312,6 +323,86 @@ function Lessons(props: { rows: LessonRow[] }) {
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+// رسايل الأخطاء اللي اللعبة بتسجلها (src/errors.ts) بكلام مفهوم: العنوان، وإيه اللي الطالب شافه
+const ERROR_KINDS: [RegExp, string, string][] = [
+  [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.'],
+  [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.'],
+  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. الحل إن الطالب يقفل اللعبة ويفتحها تاني.'],
+  [/^finish rejected/, 'نتيجة جولة ما اتحفظتش', 'السيرفر رفض نتيجة الجولة، فنقاطها ممكن ما تكونش اتحسبت.'],
+]
+
+interface ErrorGroup {
+  title: string
+  hint: string
+  n: number
+  last: string
+  android: number
+  ios: number
+  pc: number
+  raw: string[]
+}
+
+// الرسايل اللي ليها نفس المعنى بتتجمع في سطر واحد؛ وأي رسالة مش معروفة بتفضل لوحدها
+function groupErrors(rows: ErrorRow[]): ErrorGroup[] {
+  const groups = new Map<string, ErrorGroup>()
+  for (const r of rows) {
+    const kind = ERROR_KINDS.find(([re]) => re.test(r.msg))
+    const key = kind ? kind[1] : r.msg
+    const raw = r.place ? `${r.msg} (${r.place})` : r.msg
+    const g = groups.get(key)
+    if (!g) {
+      const [title, hint] = kind ? [kind[1], kind[2]] : ['خطأ في اللعبة', 'خطأ مش معروف. ابعت التفاصيل للمبرمج.']
+      groups.set(key, { title, hint, n: r.n, last: r.last, android: r.android, ios: r.ios, pc: r.pc, raw: [raw] })
+      continue
+    }
+    g.n += r.n
+    g.android += r.android
+    g.ios += r.ios
+    g.pc += r.pc
+    g.raw.push(raw)
+    if (Date.parse(r.last) > Date.parse(g.last)) g.last = r.last
+  }
+  return [...groups.values()].sort((a, b) => b.n - a.n)
+}
+
+function TechErrors(props: { rows: ErrorRow[] }) {
+  const groups = groupErrors(props.rows)
+  return (
+    <div className="t-card">
+      <h2>الأعطال الفنية</h2>
+      {groups.length === 0 ? (
+        <p className="t-empty">مفيش أعطال اتسجلت في الأسبوع ده.</p>
+      ) : (
+        <ul className="t-errors">
+          {groups.map((g) => (
+            <li key={g.raw[0]}>
+              <div className="t-row">
+                <strong>{g.title}</strong>
+                <b className="t-wrong">{g.n === 1 ? 'مرة واحدة' : g.n === 2 ? 'مرتين' : `${num(g.n)} ${g.n <= 10 ? 'مرات' : 'مرة'}`}</b>
+              </div>
+              <p>{g.hint}</p>
+              <small>
+                آخر مرة {fmtDate(g.last)}
+                {g.android > 0 && ` • أندرويد ${num(g.android)}`}
+                {g.ios > 0 && ` • آيفون ${num(g.ios)}`}
+                {g.pc > 0 && ` • كمبيوتر ${num(g.pc)}`}
+              </small>
+              <details>
+                <summary>تفاصيل للمبرمج</summary>
+                {g.raw.map((m) => (
+                  <code key={m} dir="ltr">
+                    {m}
+                  </code>
+                ))}
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

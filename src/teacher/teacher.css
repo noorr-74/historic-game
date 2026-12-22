@@ -54,11 +54,14 @@ button:disabled { opacity: 0.55; cursor: default; }
 .t-bad { background: var(--bad); }
 
 /* الأسئلة */
+.t-errors { list-style: none; margin: 0; padding: 0; }
+.t-errors summary { width: fit-content; margin-top: 6px; font-size: 13px; color: #2450a4; cursor: pointer; }
+.t-errors code { display: block; margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: #edf1f7; font-size: 12px; overflow-wrap: anywhere; }
 .t-hard { margin: 0; padding: 0 22px 0 0; }
-.t-hard li { padding: 12px 4px 12px 0; border-bottom: 1px solid var(--line); }
-.t-hard li:first-child { padding-top: 0; }
-.t-hard li:last-child { border-bottom: 0; padding-bottom: 0; }
-.t-hard p { margin: 6px 0 0; }
+.t-hard li, .t-errors li { padding: 12px 4px 12px 0; border-bottom: 1px solid var(--line); }
+.t-hard li:first-child, .t-errors li:first-child { padding-top: 0; }
+.t-hard li:last-child, .t-errors li:last-child { border-bottom: 0; padding-bottom: 0; }
+.t-hard p, .t-errors p { margin: 6px 0 0; }
 .t-wrong { flex: none; color: var(--bad); }
 .t-tag { display: inline-block; padding: 1px 9px; margin-left: 4px; border-radius: 6px; font-size: 13px; font-weight: 700; }
 .t-tag-good { background: #dcf3ea; color: #0d5f45; }
