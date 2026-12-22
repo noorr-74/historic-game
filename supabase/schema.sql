@@ -443,7 +443,44 @@ begin
                row_number() over (partition by w.grade order by w.score desc, w.achieved_at) rn
         from weekly_best w join students st on st.id = w.student_id
         where w.week_start = wk
-      ) t where t.rn <= 3)
+      ) t where t.rn <= 3),
+    -- إحصائيات الأسبوع من الإجابات (السؤال اللي اتعرض ومتجاوبش مش محسوب)
+    'summary', (select jsonb_build_object(
+          'students', count(distinct r.student_id),
+          'rounds', count(distinct r.id) filter (where r.finished_at is not null),
+          'answered', count(a.idx) filter (where a.ok is not null),
+          'correct', count(a.idx) filter (where a.ok))
+      from rounds r left join answers a on a.round_id = r.id
+      where hg_week_start(r.started_at) = wk),
+    -- لكل درس (u1-l1 ...): عدد الإجابات والصح
+    'lessons', (select coalesce(jsonb_agg(jsonb_build_object('lesson', l, 'answered', n, 'correct', c) order by l), '[]')
+      from (
+        select substring(a.question_id from '^(u[0-9]+-l[0-9]+)-') l, count(*) n, count(*) filter (where a.ok) c
+        from answers a join rounds r on r.id = a.round_id
+        where hg_week_start(r.started_at) = wk and a.ok is not null
+        group by 1 having substring(a.question_id from '^(u[0-9]+-l[0-9]+)-') is not null
+      ) x),
+    -- أكتر 10 أسئلة اتغلط فيها (اتجاوبت 5 مرات على الأقل)، ومعاها أكتر إجابة غلط اتختارت
+    'hard', (select coalesce(jsonb_agg(jsonb_build_object(
+          'id', h.id, 'text', q.text, 'choices', to_jsonb(q.choices), 'correct', q.correct,
+          'answered', h.n, 'wrong', h.w, 'top_wrong', tw.chosen, 'top_wrong_n', coalesce(tw.k, 0))
+          order by h.w::numeric / h.n desc, h.n desc), '[]')
+      from (
+        select a.question_id id, count(*) n, count(*) filter (where not a.ok) w
+        from answers a join rounds r on r.id = a.round_id join questions aq on aq.id = a.question_id and aq.active
+        where hg_week_start(r.started_at) = wk and a.ok is not null
+        group by a.question_id
+        having count(*) >= 5 and count(*) filter (where not a.ok) > 0
+        order by count(*) filter (where not a.ok)::numeric / count(*) desc, count(*) desc
+        limit 10
+      ) h
+      join questions q on q.id = h.id
+      left join lateral (
+        select a.chosen, count(*) k
+        from answers a join rounds r on r.id = a.round_id
+        where a.question_id = h.id and hg_week_start(r.started_at) = wk and a.ok = false and a.chosen is not null
+        group by a.chosen order by count(*) desc, a.chosen limit 1
+      ) tw on true)
   );
 end $$;
 

@@ -1,4 +1,4 @@
-// لوحة المستر: أعلى 3 طلبة لكل سنة في الأسبوع (الاسم والموبايل والنقاط ووقت الجولة) وتنزيلهم Excel.
+// لوحة المستر: أرقام الأسبوع، أعلى 3 طلبة، مستوى الطلبة في كل درس، أكتر أسئلة اتغلط فيها، وكل الطلبة + Excel.
 // محمية بكلمة سر بتتعمل من SQL Editor (hg_admin_set_teacher_password)، والتحقق منها على السيرفر.
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -9,6 +9,13 @@ const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const PW_KEY = 'hg.teacher.pw'
 
 const GRADES: Record<string, string> = { bac2: 'تانية بكالوريا', sec3: 'تالتة ثانوي' }
+// أسماء الدروس زي ملفات المستر (المفتاح = أول رقم السؤال)
+const LESSONS: Record<string, string> = {
+  'u1-l1': 'بناء الدولة المصرية',
+  'u1-l2': 'الدولة المصرية القديمة ومقاومة الاحتلال',
+  'u1-l3': 'التحولات الكبرى في مصر (العصر الوسيط)',
+  'u1-l4': 'التحولات الكبرى في مصر في العصر الحديث',
+}
 const gradeName = (g: string): string => GRADES[g] ?? g
 
 interface TopRow {
@@ -29,7 +36,25 @@ interface StudentRow {
   best_ever: number
   week_best: number
 }
+interface LessonRow {
+  lesson: string
+  answered: number
+  correct: number
+}
+interface HardRow {
+  id: string
+  text: string
+  choices: string[]
+  correct: number
+  answered: number
+  wrong: number
+  top_wrong: number | null
+  top_wrong_n: number
+}
 interface Report {
+  summary: { students: number; rounds: number; answered: number; correct: number }
+  lessons: LessonRow[]
+  hard: HardRow[]
   week_start: string
   current_week: string
   weeks: string[]
@@ -63,20 +88,13 @@ const fmtDay = (iso: string): string => {
 }
 const weekLabel = (start: string): string => {
   const end = new Date(Date.parse(start + 'T00:00:00Z') + 6 * DAY).toISOString().slice(0, 10)
-  return `السبت ${fmtDay(start)} ← الجمعة ${fmtDay(end)}`
+  return `من ${fmtDay(start).replace(/\/\d+$/, '')} إلى ${fmtDay(end)}`
 }
-const fmtTime = (ts: string): string =>
-  new Date(ts).toLocaleString('en-GB', {
-    timeZone: 'Africa/Cairo',
-    day: 'numeric',
-    month: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  })
+// اليوم بس من غير الساعة
+const fmtDate = (ts: string): string =>
+  new Date(ts).toLocaleDateString('en-GB', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'numeric', year: 'numeric' })
+const pct = (part: number, all: number): number => (all ? Math.round((part / all) * 100) : 0)
 const num = (n: number): string => n.toLocaleString('en-US')
-const MEDALS = ['🥇', '🥈', '🥉']
 
 // ملف Excel: صفحة واحدة فيها كل الطلبة (مش أعلى 3 بس)، مرتبين بنقاط الأسبوع ده من الأعلى
 async function downloadExcel(r: Report): Promise<void> {
@@ -94,15 +112,15 @@ async function downloadExcel(r: Report): Promise<void> {
     { value: st.week_best },
     { value: st.best_ever },
     { value: st.rounds },
-    { value: st.last ? fmtTime(st.last) : '' },
-    { value: fmtTime(st.joined) },
+    { value: st.last ? fmtDate(st.last) : '' },
+    { value: fmtDate(st.joined) },
   ])
   await writeXlsxFile([
     {
       data: [head, ...rows],
       sheet: 'كل الطلبة',
       rightToLeft: true,
-      columns: [{ width: 6 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 22 }, { width: 22 }],
+      columns: [{ width: 6 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 14 }, { width: 14 }],
     },
   ]).toFile(`الطلبة ${r.week_start}.xlsx`)
 }
@@ -171,21 +189,20 @@ function Panel() {
   return (
     <div className="t-wrap">
       <header className="t-head">
-        <h1>لوحة المستر</h1>
-        <button
-          className="t-link"
-          onClick={() => {
-            sessionStorage.removeItem(PW_KEY)
-            setPw('')
-            setReport(null)
-            setTyped('')
-          }}
-        >
-          خروج
-        </button>
-      </header>
-
-      <div className="t-card t-bar">
+        <div className="t-row">
+          <h1>لوحة المستر</h1>
+          <button
+            className="t-link"
+            onClick={() => {
+              sessionStorage.removeItem(PW_KEY)
+              setPw('')
+              setReport(null)
+              setTyped('')
+            }}
+          >
+            خروج
+          </button>
+        </div>
         <label htmlFor="week">الأسبوع</label>
         <select id="week" value={report.week_start} onChange={(e) => setWeek(e.target.value)} disabled={busy}>
           {weeks.map((w) => (
@@ -195,23 +212,22 @@ function Panel() {
             </option>
           ))}
         </select>
-        <div className="t-stats">
-          <span>👥 الطلبة المسجلين: {num(report.students_total)}</span>
-          {grades.map((g) => (
-            <span key={g}>
-              🎮 لعبوا الأسبوع ده ({gradeName(g)}): {num(report.players[g] ?? 0)}
-            </span>
-          ))}
-        </div>
-      </div>
+        <dl className="t-stats">
+          <Stat label="طلبة لعبوا" value={num(report.summary.students)} />
+          <Stat label="جولات خلصت" value={num(report.summary.rounds)} />
+          <Stat label="إجابات صح" value={report.summary.answered ? `${pct(report.summary.correct, report.summary.answered)}%` : '-'} />
+          <Stat label="كل المسجلين" value={num(report.students_total)} />
+        </dl>
+      </header>
+      {error && <p className="t-error">{error}</p>}
 
       {grades.map((g) => {
         const rows = report.top.filter((t) => t.grade === g)
         return (
           <div key={g} className="t-card">
-            <h2>🏆 أعلى 3 الأسبوع ده: {gradeName(g)}</h2>
+            <h2>أعلى 3 في الأسبوع: {gradeName(g)}</h2>
             {rows.length === 0 ? (
-              <p className="t-empty">لسه محدش لعب الأسبوع ده.</p>
+              <p className="t-empty">محدش لعب في الأسبوع ده.</p>
             ) : (
               <table className="t-table">
                 <thead>
@@ -220,20 +236,22 @@ function Panel() {
                     <th>الاسم</th>
                     <th>الموبايل</th>
                     <th>النقاط</th>
-                    <th>وقت الجولة</th>
+                    <th>اليوم</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((t) => (
                     <tr key={t.rank}>
-                      <td className="t-medal">{MEDALS[t.rank - 1] ?? t.rank}</td>
+                      <td>
+                        <span className={`t-rank t-rank-${t.rank}`}>{t.rank}</span>
+                      </td>
                       <td>{t.name}</td>
                       <td dir="ltr">
                         <a href={`tel:${t.phone}`}>{t.phone}</a>
                       </td>
                       <td className="t-score">{num(t.score)}</td>
                       <td dir="ltr" className="t-time">
-                        {fmtTime(t.at)}
+                        {fmtDate(t.at)}
                       </td>
                     </tr>
                   ))}
@@ -244,16 +262,88 @@ function Panel() {
         )
       })}
 
+      <Lessons rows={report.lessons} />
+      <HardQuestions rows={report.hard} />
+
       <AllStudents rows={report.students} search={search} onSearch={setSearch} />
 
-      {error && <p className="t-error">{error}</p>}
       <button className="t-excel" disabled={busy || report.students.length === 0} onClick={() => void downloadExcel(report)}>
-        ⬇ تنزيل Excel
+        تنزيل Excel
       </button>
       <p className="t-note">
         عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة. كل طالب متسجل مرة واحدة برقم
         موبايله. ملف Excel فيه كل الطلبة، مرتبين بنقاط الأسبوع ده.
       </p>
+    </div>
+  )
+}
+
+function Stat(props: { label: string; value: string }) {
+  return (
+    <div>
+      <dt>{props.label}</dt>
+      <dd>{props.value}</dd>
+    </div>
+  )
+}
+
+// نسبة الإجابات الصح في كل درس: أخضر من 75%، برتقالي من 50%، أحمر تحت كده
+function Lessons(props: { rows: LessonRow[] }) {
+  return (
+    <div className="t-card">
+      <h2>مستوى الطلبة في كل درس</h2>
+      <ul className="t-lessons">
+        {Object.entries(LESSONS).map(([id, title], i) => {
+          const r = props.rows.find((x) => x.lesson === id)
+          const p = r ? pct(r.correct, r.answered) : 0
+          return (
+            <li key={id}>
+              <div className="t-row">
+                <span>
+                  {i + 1}. {title}
+                </span>
+                <b>{r ? `${p}%` : '-'}</b>
+              </div>
+              <div className="t-track">
+                <div className={p >= 75 ? 't-good' : p >= 50 ? 't-mid' : 't-bad'} style={{ width: `${p}%` }} />
+              </div>
+              <small>{r ? `${num(r.correct)} صح من ${num(r.answered)} إجابة` : 'مفيش إجابات في الأسبوع ده'}</small>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function HardQuestions(props: { rows: HardRow[] }) {
+  return (
+    <div className="t-card">
+      <h2>أكتر أسئلة الطلبة غلطوا فيها</h2>
+      {props.rows.length === 0 ? (
+        <p className="t-empty">لسه مفيش إجابات كفاية. السؤال بيظهر هنا بعد 5 إجابات عليه.</p>
+      ) : (
+        <ol className="t-hard">
+          {props.rows.map((q) => (
+            <li key={q.id}>
+              <div className="t-row">
+                <strong>{q.text}</strong>
+                <b className="t-wrong">{pct(q.wrong, q.answered)}% غلط</b>
+              </div>
+              <p>
+                <span className="t-tag t-tag-good">الصح</span> {q.choices[q.correct]}
+              </p>
+              {q.top_wrong !== null && (
+                <p>
+                  <span className="t-tag t-tag-bad">أكتر غلطة</span> {q.choices[q.top_wrong]}{' '}
+                  <small>(اتختارت {num(q.top_wrong_n)} من {num(q.answered)})</small>
+                </p>
+              )}
+              <small>{LESSONS[q.id.slice(0, 5)] ?? ''}</small>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   )
 }
@@ -284,7 +374,7 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
               <tr>
                 <th>الاسم</th>
                 <th>الموبايل</th>
-                <th>الأسبوع ده</th>
+                <th>نقاط الأسبوع</th>
                 <th>أعلى نقاط</th>
                 <th>الجولات</th>
                 <th>آخر لعب</th>
@@ -301,7 +391,7 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
                   <td>{num(r.best_ever)}</td>
                   <td>{num(r.rounds)}</td>
                   <td dir="ltr" className="t-time">
-                    {r.last ? fmtTime(r.last) : 'ما لعبش لسه'}
+                    {r.last ? fmtDate(r.last) : 'ما لعبش لسه'}
                   </td>
                 </tr>
               ))}
