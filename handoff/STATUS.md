@@ -334,3 +334,5 @@ npm run dev
 - 22 Dec: لوحة المستر: أرقام الأسبوع، مستوى كل درس، أكتر أسئلة اتغلط فيها، التاريخ يوم بس، شكل جديد. **مرفوع** (السيرفر + الرابط). الرفع بقى بـ git push على master؛ لو supabase/ اتغير شغّله في SQL Editor الأول.
 
 - 22 Dec: الرابط الأساسي بقى https://elmoheeb.vercel.app (القديم historic-game.vercel.app لسه شغال على نفس النسخة).
+
+- 22 Dec: صورة معاينة للرابط (public/og.jpg + وسوم og في index.html). لسه مش مرفوعة.
