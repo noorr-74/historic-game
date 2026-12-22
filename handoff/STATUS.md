@@ -335,4 +335,4 @@ npm run dev
 
 - 22 Dec: الرابط الأساسي بقى https://elmoheeb.vercel.app (القديم historic-game.vercel.app لسه شغال على نفس النسخة).
 
-- 22 Dec: صورة معاينة للرابط (public/og.jpg + وسوم og في index.html). لسه مش مرفوعة.
+- 22 Dec: صورة معاينة للرابط (public/og.jpg + وسوم og في index.html). **مرفوعة**.
