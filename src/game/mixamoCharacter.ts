@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { withRetry } from './retry'
 
 // شخصية محمّلة من Mixamo (FBX بهيكل عظمي) وملوّنة وقت التحميل بإسقاط صور التصميم المعتمدة
 // (أمام وخلف) كألوان رؤوس. الخطوات: تحميل، تلوين، ثم تشغيل حركات (جري، وقوف...) بنفس الهيكل.
@@ -111,9 +112,7 @@ async function buildFaceDecal(
   ]
   const [px0, py0] = toPx(h.min.x, h.max.y)
   const [px1, py1] = toPx(h.max.x, h.min.y)
-  const img = new Image()
-  img.src = face.src
-  await img.decode()
+  const img = await loadImage(face.src)
   const sw = px1 - px0
   const sh = py1 - py0
   const W = 512
@@ -237,7 +236,7 @@ async function attachHead(
   }
   if (old.isEmpty()) return
 
-  const gltf = await new GLTFLoader().loadAsync(head.model)
+  const gltf = await withRetry(() => new GLTFLoader().loadAsync(head.model))
   let src: THREE.Mesh | undefined
   gltf.scene.traverse((o) => {
     if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
@@ -276,7 +275,7 @@ async function attachHead(
 
   const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await loader.loadAsync(url)
+    const t = await withRetry(() => loader.loadAsync(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -398,7 +397,7 @@ async function attachHands(
   if (!si || !sw || !mesh.parent) return
   const bones = mesh.skeleton.bones
 
-  const gltf = await new GLTFLoader().loadAsync(hands.model)
+  const gltf = await withRetry(() => new GLTFLoader().loadAsync(hands.model))
   let src: THREE.Mesh | undefined
   gltf.scene.traverse((o) => {
     if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
@@ -417,7 +416,7 @@ async function attachHands(
 
   const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await loader.loadAsync(url)
+    const t = await withRetry(() => loader.loadAsync(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -536,10 +535,16 @@ interface FigureImage {
   sample(u: number, v: number): [number, number, number]
 }
 
+const loadImage = (url: string): Promise<HTMLImageElement> =>
+  withRetry(async () => {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    return img
+  })
+
 async function loadFigureImage(url: string): Promise<FigureImage> {
-  const img = new Image()
-  img.src = url
-  await img.decode()
+  const img = await loadImage(url)
   const canvas = document.createElement('canvas')
   canvas.width = img.naturalWidth
   canvas.height = img.naturalHeight
@@ -708,7 +713,7 @@ async function applyBodyTexture(
   const H = box.max.y - box.min.y
   const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await loader.loadAsync(url)
+    const t = await withRetry(() => loader.loadAsync(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -841,8 +846,12 @@ interface PackedClip {
 
 /** حركة من JSON المضغوط (src/dev/convert.ts) أو من FBX مباشرة */
 async function loadClip(loader: FBXLoader, url: string): Promise<THREE.AnimationClip | null> {
-  if (!url.endsWith('.json')) return (await loader.loadAsync(url)).animations[0] ?? null
-  const j = (await (await fetch(url)).json()) as PackedClip
+  if (!url.endsWith('.json')) return (await withRetry(() => loader.loadAsync(url))).animations[0] ?? null
+  const j = await withRetry(async () => {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`${res.status} ${url}`)
+    return (await res.json()) as PackedClip
+  })
   const tracks = j.tracks.map((t) =>
     t.q ? new THREE.QuaternionKeyframeTrack(t.n, j.times, t.v) : new THREE.VectorKeyframeTrack(t.n, j.times, t.v),
   )
@@ -861,11 +870,11 @@ fbxManager.setURLModifier((url) => (/\.(png|jpe?g|tga|bmp)(\?|$)/i.test(url) && 
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
   const loader = new FBXLoader(fbxManager)
   const [fbx, front, back, uvTex] = await Promise.all([
-    loader.loadAsync(opts.model),
+    withRetry(() => loader.loadAsync(opts.model)),
     loadFigureImage(opts.frontImage),
     loadFigureImage(opts.backImage),
     opts.uvTexture
-      ? new THREE.TextureLoader().loadAsync(opts.uvTexture).catch((e) => {
+      ? withRetry(() => new THREE.TextureLoader().loadAsync(opts.uvTexture!)).catch((e) => {
           console.warn('uv texture failed, falling back to vertex colours', e)
           return null
         })
