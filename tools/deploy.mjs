@@ -1,4 +1,4 @@
-// رفع اللعبة على Vercel (https://historic-game.vercel.app): بناء، وبعدين رفع فولدر dist.
+// رفع اللعبة على Vercel (https://elmoheeb.vercel.app): بناء، وبعدين رفع فولدر dist.
 // التشغيل: npm run deploy
 // محتاج تسجيل دخول Vercel مرة واحدة على الجهاز (npx vercel login) وملف .vercel/project.json (مش في git).
 import { execSync } from 'node:child_process'
