@@ -57,13 +57,20 @@ function buildVersion(): Plugin {
   }
 }
 
-// بنك الأسئلة بالإجابات (src/content/question-bank.ts) ما يدخلش أي بناء فيه سيرفر: الطالب كان هيقدر يقرا
+// بنك الأسئلة بالإجابات (src/content/question-bank.ts) ما يدخلش أي بناء خالص: الطالب كان هيقدر يقرا
 // الإجابات من كود الصفحة. بنبدّله بملف فاضي، واللعبة بتاخد الأسئلة من السيرفر من غير الإجابة الصح.
+// اللعب من غير سيرفر (بالبنك) شغال في التطوير بس (npx vite). وVercel لما يبني من GitHub لازم يكون عنده
+// بيانات Supabase، وإلا البناء يقف بدل ما يطلع لعبة من غير سيرفر.
 function stripAnswerBank(): Plugin {
   const STUB = '\0empty-question-bank'
   return {
     name: 'strip-answer-bank',
-    apply: (_, env) => env.command === 'build' && !!loadEnv(env.mode, process.cwd(), '').VITE_SUPABASE_URL,
+    apply: (_, env) => {
+      if (env.command !== 'build') return false
+      if (process.env.VERCEL && !loadEnv(env.mode, process.cwd(), '').VITE_SUPABASE_URL)
+        throw new Error('VITE_SUPABASE_URL مش متضاف في إعدادات Vercel')
+      return true
+    },
     enforce: 'pre',
     resolveId(id) {
       return /(^|\/)question-bank(\.ts)?$/.test(id) ? STUB : null
