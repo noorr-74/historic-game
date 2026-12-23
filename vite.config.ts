@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize, resolve } from 'node:path'
 
 // نسخة التجربة: رابط أي برانش غير master على Vercel (أو HG_DEMO=1 محليًا). من غير قاعدة بيانات الطلبة خالص،
-// وبأسئلة وهمية، وبتفتح على شارع الوحدة الجديدة. كده التجارب ما تدخلش في الترتيب ولا لوحة المستر.
+// وبأسئلة وهمية. كده التجارب ما تدخلش في الترتيب ولا لوحة المستر.
 const DEMO = process.env.VERCEL_ENV === 'preview' || process.env.HG_DEMO === '1'
 if (DEMO) {
   process.env.VITE_SUPABASE_URL = ''
@@ -61,7 +61,7 @@ function buildVersion(): Plugin {
   return {
     name: 'build-version',
     config(_, env) {
-      return { define: { __BUILD_ID__: JSON.stringify(env.command === 'build' ? id : 'dev'), __DEMO__: JSON.stringify(DEMO) } }
+      return { define: { __BUILD_ID__: JSON.stringify(env.command === 'build' ? id : 'dev') } }
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ v: id }) })

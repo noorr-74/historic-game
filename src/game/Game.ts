@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
-import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, buildDowntown, pickDetail, type Downtown } from './downtown'
+import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, GATE_MIDDLE, buildDowntown, buildGate, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
 
@@ -325,9 +325,12 @@ function cloudTexture(seed: number): THREE.CanvasTexture {
   return tex
 }
 
-// شارع التجربة: ?street=2 (أو نسخة التجربة) يفتح شارع الوحدة التانية في الجولة كلها، و?street=1 القديم. مؤقت لحد البوابة
-declare const __DEMO__: boolean
-const STREET = (new URLSearchParams(location.search).get('street') ?? (__DEMO__ ? '2' : '1')) === '2' ? 2 : 1
+// الجولة بتبدأ في شارع الأولى (القاهرة القديمة). بعد السؤال ده البوابة بتظهر في آخر الشارع،
+// والمستر يعدّي من تحتها لشارع الوحدة التانية (وسط البلد) قبل السؤال اللي بعده
+const GATE_AFTER = 4
+const GATE_SPAWN_Z = -165
+// في الجولة القاهرة القديمة بتختفي من آخر الشارع في الثواني دي وقصر عابدين يظهر مكانها
+const BACKDROP_FADE = 3
 
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
@@ -466,6 +469,8 @@ export class Game {
   private pendingModels = 2
   private modelDone(): void {
     this.pendingModels = Math.max(0, this.pendingModels - 1)
+    // شارع التانية بيتبني بعد ما الشخصيات تخلص، وإحنا لسه في شاشة البداية، عشان ما يقطّعش وإحنا بنجري
+    if (this.pendingModels === 0) this.buildDowntownWorld()
     this.emit(true)
   }
   private disposed = false
@@ -752,6 +757,7 @@ export class Game {
     if (correct) this.giveReward()
     const stage = stageOf(this.answered)
     if (stage !== this.stageIndex) this.setStage(stage, false)
+    if (this.answered === GATE_AFTER) this.spawnGate()
     this.phase = 'running'
     this.speedFactor = 0.6
     this.emit(true)
@@ -856,6 +862,12 @@ export class Game {
     // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
     for (const m of facadeMaterials.values()) m.color.copy(tint)
     this.downtown?.setTint(tint, fog)
+    if (this.street2Mats) {
+      this.street2Mats.ground.color.copy(this.groundMat.color)
+      this.street2Mats.walk.color.copy(this.sidewalkMat.color)
+      this.street2Mats.curb.color.copy(tint)
+      this.street2Mats.lip.color.setHex(0xb9b4aa).multiply(tint)
+    }
     for (const [key, m] of spriteMaterials) {
       const file = key.replace('#soft', '')
       if (UNTINTED.includes(file)) continue
@@ -867,12 +879,13 @@ export class Game {
     if (this.backdrop) {
       const m = this.backdrop.material as THREE.MeshBasicMaterial
       m.color.setRGB(Math.min(1, fog.r / FOG_DAY.r), Math.min(1, fog.g / FOG_DAY.g), Math.min(1, fog.b / FOG_DAY.b))
-      this.backdrop.visible = night < 0.999
+      m.opacity = this.oldCity
+      this.backdrop.visible = night < 0.999 && this.oldCity > 0.01
     }
     if (this.backdropNight) {
       const m = this.backdropNight.material as THREE.MeshBasicMaterial
-      m.opacity = night
-      this.backdropNight.visible = night > 0.001
+      m.opacity = night * this.oldCity
+      this.backdropNight.visible = m.opacity > 0.001
     }
     const lanternOn = clamp01((night - 0.15) / 0.5)
     this.lanternHaloMat.opacity = 0.75 * lanternOn
@@ -1042,46 +1055,51 @@ export class Game {
   private playerShadow = buildShadow(1.4, 1.0, 0.05, 0.9)
 
   private downtown: Downtown | null = null
+  private street2Mats: { ground: THREE.MeshLambertMaterial; walk: THREE.MeshLambertMaterial; curb: THREE.MeshBasicMaterial; lip: THREE.MeshBasicMaterial } | null = null
+  private street2Parts: THREE.Object3D[] = []
+  private curbTex: THREE.Texture | null = null
+  private gate: THREE.Group | null = null
+  // old = شارع الأولى بس، gate = البوابة في الطريق والشارعين موجودين، new = شارع التانية بس
+  private street: 'old' | 'gate' | 'new' = 'old'
+  /** ظهور القلعة في آخر الشارع: 1 كاملة، 0 مختفية والقصر مكانها */
+  private oldCity = 1
+  // الشارع القديم بيتقص عند نص البوابة، والجديد بيبدأ من عنده بالظبط
+  private clipOld = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e5)
+  private clipNew = new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e5)
 
-  // شارع وسط البلد: نفس الطريق والحارات، بس المباني والرصيف مجسمات (downtown.ts)
+  // شارع وسط البلد: نفس الطريق والحارات، بس المباني والرصيف مجسمات (downtown.ts). مستخبي لحد البوابة
   private buildDowntownWorld(): void {
+    if (this.downtown || this.disposed) return
+    const clippingPlanes = [this.clipNew]
     const groundTex = this.tileTexture('unit-2/ground-basalt.webp', 3.2, 7.2)
-    this.groundMat.map = groundTex
-    this.scrolls.push({ tex: groundTex, tile: 3.2 })
     const WALK = 24
     const walkTex = this.tileTexture('unit-2/sidewalk-light.webp', 4, WALK)
-    this.sidewalkMat.map = walkTex
-    this.scrolls.push({ tex: walkTex, tile: 4 })
+    this.scrolls.push({ tex: groundTex, tile: 3.2 }, { tex: walkTex, tile: 4 })
     const curbTex = this.tileTexture('unit-2/curb-light.webp', 1, 1)
     curbTex.rotation = Math.PI / 2
     curbTex.repeat.set(320 / 3.2, 1)
-    const curbMat = new THREE.MeshBasicMaterial({ map: curbTex })
-    facadeMaterials.set('unit-2/curb', curbMat)
     this.curbTex = curbTex
-
-    const ground = new THREE.Mesh(box, this.groundMat)
-    ground.scale.set(7.2, 0.2, 320)
-    ground.position.set(0, -0.1, -90)
-    this.scene.add(ground)
-    const strip = (x: number, y: number, w: number): void => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), curbMat)
-      m.scale.set(w, 1, 320)
-      m.position.set(x, y, -90)
-      this.scene.add(m)
+    const mats = {
+      ground: new THREE.MeshLambertMaterial({ map: groundTex, clippingPlanes }),
+      walk: new THREE.MeshLambertMaterial({ map: walkTex, clippingPlanes }),
+      curb: new THREE.MeshBasicMaterial({ map: curbTex, clippingPlanes }),
+      lip: new THREE.MeshBasicMaterial({ color: 0xb9b4aa, clippingPlanes }),
     }
+    this.street2Mats = mats
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, w: number, h: number, x: number, y: number): void => {
+      const o = new THREE.Mesh(geo, m)
+      o.scale.set(w, h, 320)
+      o.position.set(x, y, -90)
+      this.street2Parts.push(o)
+    }
+    const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+    add(box, mats.ground, 7.2, 0.2, 0, -0.1)
     for (const side of [-1, 1]) {
-      const walk = new THREE.Mesh(box, this.sidewalkMat)
-      walk.scale.set(WALK, 0.35, 320)
-      walk.position.set(side * (3.6 + WALK / 2), 0.05, -90)
-      this.scene.add(walk)
-      strip(side * 3.72, 0.235, 0.4)
-      strip(side, 0.012, 0.2)
-      // وش الرصيف ناحية الطريق
-      const lip = part(box, 0xb9b4aa, 0.05, 0.24, 320, side * 3.52, 0.11, -90)
-      this.scene.add(lip)
+      add(box, mats.walk, WALK, 0.35, side * (3.6 + WALK / 2), 0.05)
+      add(flat, mats.curb, 0.4, 1, side * 3.72, 0.235)
+      add(flat, mats.curb, 0.2, 1, side, 0.012)
+      add(box, mats.lip, 0.05, 0.24, side * 3.52, 0.11) // وش الرصيف ناحية الطريق
     }
-    this.scene.add(this.playerShadow)
-
     const d = buildDowntown()
     this.downtown = d
     d.blocks.forEach((g, i) => {
@@ -1093,14 +1111,56 @@ export class Game {
         g.add(halo)
         this.lanterns.push(halo)
       }
-      this.scene.add(g)
     })
-    this.scene.add(d.palace)
+    ;(d.palace.material as THREE.MeshBasicMaterial).transparent = true
+    this.street2Parts.push(d.palace, ...d.blocks)
+    this.gate = buildGate()
+    for (const o of [...this.street2Parts, this.gate]) this.scene.add(o)
+    this.applyEnv()
+    // نجهّز الخامات والصور على كارت الشاشة دلوقتي بدل ما تتجهّز أول ما البوابة تظهر
+    void this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined)
+    this.scene.traverse((o) => {
+      const map = ((o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined)?.map
+      if (map?.image && (map.image as HTMLImageElement).complete !== false) this.renderer.initTexture(map)
+    })
+    this.setStreet(this.street)
   }
-  private curbTex: THREE.Texture | null = null
+
+  private setStreet(s: 'old' | 'gate' | 'new'): void {
+    this.street = s
+    for (const o of this.street2Parts) o.visible = s !== 'old'
+    if (this.gate) this.gate.visible = s === 'gate'
+    this.updateStreets(0)
+  }
+
+  // البوابة تطلع من الضباب في آخر الشارع، ووراها شارع التانية من أول حتة فيه
+  private spawnGate(): void {
+    if (!this.gate || !this.downtown || this.street !== 'old') return
+    this.gate.position.set(0, 0, GATE_SPAWN_Z)
+    this.downtown.blocks.forEach((b, i) => {
+      b.position.z = GATE_SPAWN_Z - GATE_MIDDLE - i * BLOCK_LENGTH
+      pickDetail(b)
+    })
+    this.setStreet('gate')
+  }
+
+  // بيتنده كل كادر بعد ما الشارع يتحرك: فين الحد بين الشارعين، وإيه اللي يبان من كل واحد
+  private updateStreets(dt: number): void {
+    const border = this.street === 'old' ? -1e5 : this.street === 'new' || !this.gate ? 1e5 : this.gate.position.z - GATE_MIDDLE
+    this.clipOld.constant = -border
+    this.clipNew.constant = border
+    for (const o of this.scenery) o.visible = o.position.z + FACADE_SIZE / 2 > border
+    for (const list of [this.props, this.dashes]) for (const o of list) o.visible = o.position.z > border + 1
+    for (const o of this.oldStreetParts) o.visible = this.street !== 'new'
+    if (this.street !== 'old' && this.oldCity > 0) this.oldCity = Math.max(0, this.oldCity - dt / BACKDROP_FADE)
+    if (this.street === 'old') this.oldCity = 1
+    if (this.downtown) (this.downtown.palace.material as THREE.MeshBasicMaterial).opacity = 1 - this.oldCity
+  }
+  private oldStreetParts: THREE.Object3D[] = []
 
   private buildWorld(): void {
-    if (STREET === 2) return this.buildDowntownWorld()
+    this.renderer.localClippingEnabled = true
+    this.groundMat.clippingPlanes = this.sidewalkMat.clippingPlanes = [this.clipOld]
     // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة
     const groundTex = this.tileTexture('world/ground-cobble.webp', 4.2, 7.2)
     this.groundMat.map = groundTex
@@ -1140,12 +1200,14 @@ export class Game {
     ground.scale.set(7.2, 0.2, 320)
     ground.position.set(0, -0.1, -90)
     this.scene.add(ground)
+    this.oldStreetParts.push(ground)
     // الرصيف يمتد تحت واجهات المباني (x=±6.4) ليلتصق بها بلا فاصل
     for (const side of [-1, 1]) {
       const walk = new THREE.Mesh(box, this.sidewalkMat)
       walk.scale.set(3.4, 0.35, 320)
       walk.position.set(side * 5.3, 0.05, -90)
       this.scene.add(walk)
+      this.oldStreetParts.push(walk)
     }
     for (let i = 0; i < DASH_COUNT; i++) {
       for (const x of [-1, 1]) {
@@ -1169,7 +1231,9 @@ export class Game {
     for (let i = 0; i < FACADE_COUNT; i++) {
       for (const side of [-1, 1]) {
         const file = facades[(i * 3 + (side > 0 ? 1 : 0) * 2 + (i >> 2)) % facades.length]
-        const plane = new THREE.Mesh(facadeGeometry, facadeMaterial(file))
+        const mat = facadeMaterial(file)
+        mat.clippingPlanes = [this.clipOld]
+        const plane = new THREE.Mesh(facadeGeometry, mat)
         plane.position.set(side * 6.4, FACADE_SIZE / 2 + 0.2, FACADE_START_Z - i * FACADE_SIZE)
         plane.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2
         // بلكونة الجنود والعلم على بعض مباني الجانب الأيمن (تُرسم فوق الواجهة وتواجه الكاميرا)
@@ -1200,6 +1264,7 @@ export class Game {
     for (const o of this.obstacles) this.scene.remove(o.mesh)
     for (const c of this.coinsList) this.scene.remove(c.mesh)
     for (const q of this.questionIcons) this.scene.remove(q.mesh)
+    this.setStreet('old')
     this.setStage(0, true)
     this.obstacles = []
     this.coinsList = []
@@ -1488,6 +1553,11 @@ export class Game {
     this.updateEnv(dt)
     this.movePlayer(dt)
     this.moveWorld(speed, dt)
+    if (this.street !== 'old') {
+      const fading = this.oldCity > 0
+      this.updateStreets(dt)
+      if (fading) this.applyEnv()
+    }
     this.trail.update(
       dt,
       speed * dt,
@@ -1852,6 +1922,11 @@ export class Game {
         if (b.position.z > BLOCK_START_Z + BLOCK_LENGTH) b.position.z -= BLOCK_COUNT * BLOCK_LENGTH
         pickDetail(b)
       }
+    if (this.gate && this.street === 'gate') {
+      this.gate.position.z += dz
+      // عدّت الكاميرا والشارع القديم كله بقى ورا
+      if (this.gate.position.z > 60) this.setStreet('new')
+    }
     for (const o of this.obstacles) {
       o.mesh.position.z += dz
       if (o.vz && speed > 0) {

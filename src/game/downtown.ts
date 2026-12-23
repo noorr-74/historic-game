@@ -10,7 +10,7 @@ export const BLOCK_START_Z = 42
 const VARIANTS = 3
 const DIR = '/assets/unit-2/'
 
-type MatKey = 'leaf' | 'a' | 'b' | 'side' | 'iron' | 'kiosk' | 'road' | 'flag' | 'plain' | 'shadow'
+type MatKey = 'star' | 'sign' | 'leaf' | 'a' | 'b' | 'side' | 'iron' | 'kiosk' | 'road' | 'flag' | 'plain' | 'shadow'
 
 const loader = new THREE.TextureLoader()
 function texture(file: string, repeat = false): THREE.Texture {
@@ -66,6 +66,8 @@ function materials(): Record<MatKey, THREE.MeshBasicMaterial> {
     kiosk: m({ map: texture('kiosk.webp') }),
     road: m({ map: texture('ground-basalt.webp', true) }),
     flag: m({ map: flagTexture(), side: THREE.DoubleSide }),
+    star: m({ map: starTexture() }),
+    sign: m({ map: signTexture('الوحدة التانية') }),
     leaf: m({ map: leafTexture() }),
     plain: m({ side: THREE.DoubleSide }),
     shadow: m({ color: 0x1a0f08, transparent: true, depthWrite: false, opacity: 0.32 }),
@@ -894,3 +896,227 @@ export function buildDowntown(): Downtown {
     },
   }
 }
+
+// ---------- البوابة بين العالمين ----------
+// نسخة أولى بالكود من التصميم المعتمد (design/units/unit-2/concept/gate-approved.png)، لحد صور شات للزخارف
+const GATE_DEPTH = 5
+/** الحد الفاصل بين الشارعين: نص سُمك البوابة */
+export const GATE_MIDDLE = GATE_DEPTH / 2
+
+// زخرفة نجوم إسلامية على فيروزي (متكررة)
+function starTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 256
+  const g = c.getContext('2d')!
+  g.fillStyle = '#1f7f86'
+  g.fillRect(0, 0, 256, 256)
+  const star = (x: number, y: number, r: number, k: number, n: number, fill: string, stroke: string, w: number): void => {
+    g.beginPath()
+    for (let i = 0; i < n * 2; i++) {
+      const a = (i * Math.PI) / n + Math.PI / n / 2
+      const q = i % 2 ? r * k : r
+      g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q)
+    }
+    g.closePath()
+    g.fillStyle = fill
+    g.fill()
+    g.lineWidth = w
+    g.strokeStyle = stroke
+    g.stroke()
+  }
+  const [cream, navy, gold] = ['#f0dcae', '#17407a', '#d9a441']
+  g.strokeStyle = cream
+  g.lineWidth = 9
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4
+    g.beginPath()
+    g.moveTo(128, 128)
+    g.lineTo(128 + Math.cos(a) * 190, 128 + Math.sin(a) * 190)
+    g.stroke()
+  }
+  for (const [x, y] of [[0, 0], [256, 0], [0, 256], [256, 256]]) star(x, y, 74, 0.62, 8, navy, cream, 9)
+  star(128, 128, 88, 0.62, 8, navy, cream, 10)
+  star(128, 128, 44, 0.55, 8, gold, cream, 5)
+  for (const [x, y] of [[128, 0], [128, 256], [0, 128], [256, 128]]) star(x, y, 26, 0.6, 4, gold, cream, 5)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.anisotropy = 8
+  return t
+}
+
+function signTexture(text: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 1024
+  c.height = 192
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.anisotropy = 8
+  const draw = (): void => {
+    const g = c.getContext('2d')!
+    g.fillStyle = '#12285c'
+    g.fillRect(0, 0, 1024, 192)
+    g.fillStyle = '#f7d57e'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.direction = 'rtl'
+    g.font = '700 104px "Aref Ruqaa", serif'
+    g.fillText(text, 512, 100)
+    t.needsUpdate = true
+  }
+  draw()
+  void document.fonts?.load('700 104px "Aref Ruqaa"', text).then(draw, () => undefined)
+  return t
+}
+
+export function buildGate(): THREE.Group {
+  const b = new Batch()
+  const [stone, light, brick, gold, marble, wood] = [0xf0d3a4, 0xf8e4bf, 0xb4513b, 0xe0a93f, 0xf6f1ea, 0x6d3c20]
+  // القوس المدبب: نص عرض الفتحة A، وبداية الانحناء SPRING، وارتفاع القمة RISE
+  const [A, SPRING, RISE] = [4.35, 5.2, 4.7]
+  const R = (A * A + RISE * RISE) / (2 * A)
+  const end = Math.asin(RISE / R)
+  /** نقطة على القوس: t من 0 (يمين) لـ 1 (شمال)، وout = المسافة لبره */
+  const arch = (t: number, out: number): [number, number] => {
+    const s = t <= 0.5 ? 1 : -1
+    const a = (t <= 0.5 ? t * 2 : (1 - t) * 2) * end
+    const r = R + out
+    // عند القمة نمشي الاتنين على خط النص عشان ما يفتحش
+    const x = A - R + Math.cos(a) * r
+    return [s * Math.max(0, x), SPRING + Math.sin(a) * r]
+  }
+  const curve = (out: number, n = 32): THREE.Vector2[] => Array.from({ length: n + 1 }, (_, i) => new THREE.Vector2(...arch(i / n, out)))
+
+  // جسم البوابة: لوح تخين مفرّغ منه القوس
+  const TOP = 14.2
+  const body = new THREE.Shape([new THREE.Vector2(-6, 0), new THREE.Vector2(-A, 0), ...curve(0).reverse(), new THREE.Vector2(A, 0), new THREE.Vector2(6, 0), new THREE.Vector2(6, TOP), new THREE.Vector2(-6, TOP)])
+  b.add(new THREE.ExtrudeGeometry(body, { depth: GATE_DEPTH, bevelEnabled: false }), stone, move(0, 0, -GATE_DEPTH))
+  // صنجات القوس بلونين، طالعة لقدام
+  const N = 26
+  for (let i = 0; i < N; i++) {
+    const [p, q] = [i / N, (i + 1) / N]
+    const [a, c, d, e] = [arch(p, 0), arch(q, 0), arch(q, 1.15), arch(p, 1.15)]
+    const col = i % 2 ? light : brick
+    const z = 0.22
+    b.quad('plain', [V(a[0], a[1], z), V(e[0], e[1], z), V(d[0], d[1], z), V(c[0], c[1], z)], ZERO, 1, col)
+    b.quad('plain', [V(a[0], a[1], z), V(c[0], c[1], z), V(c[0], c[1], -0.5), V(a[0], a[1], -0.5)], ZERO, 0.62, col)
+    b.quad('plain', [V(e[0], e[1], z), V(d[0], d[1], z), V(d[0], d[1], 0), V(e[0], e[1], 0)], ZERO, 0.8, col)
+  }
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) b.box(i % 2 ? brick : light, 1.15, 0.7, 0.44, s * (A + 0.58), SPRING - 0.35 - i * 0.7, 0)
+  // المقرنصات: صفوف حنيات صغيرة بتدخل لجوه وتنزل
+  for (let k = 0; k < 4; k++) {
+    const M = 22 - k
+    for (let i = 0; i < M; i++) {
+      const t = 0.1 + (0.8 * (i + 0.5)) / M
+      const [x, y] = arch(t, -0.12 - k * 0.24)
+      b.add(MUQ, i % 2 ? 0xe9c68f : 0xf6dcae, move(x, y, -0.75 - k * 0.62, 0.36, 0.42, 0.42, i), { flat: 0.92 - k * 0.09 })
+    }
+  }
+  // المثلثين الفيروزي جنب القوس، ببرواز
+  const panel = new THREE.Shape([new THREE.Vector2(5.7, SPRING + 0.6), new THREE.Vector2(5.7, 11.7), new THREE.Vector2(-5.7, 11.7), new THREE.Vector2(-5.7, SPRING + 0.6), ...curve(1.2).filter((p) => p.y > SPRING + 0.6).reverse()])
+  const pg = new THREE.ShapeGeometry(panel)
+  const uv = pg.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 2.6, uv.getY(i) / 2.6)
+  b.add(pg, 0xffffff, move(0, 0, 0.05), { key: 'star', flat: 1 })
+  b.box(light, 11.7, 0.22, 0.26, 0, 11.8, 0.08)
+  for (const s of [-1, 1]) b.box(light, 0.22, 6.3, 0.26, s * 5.78, 8.8, 0.08)
+  // اللوحة الكحلي وبروازها الدهبي
+  b.box(gold, 9.5, 2.0, 0.3, 0, 12.98, 0.12)
+  b.box(0xb57f28, 9.1, 1.66, 0.36, 0, 12.98, 0.12)
+  b.quad('sign', [V(-4.4, 12.25, 0.33), V(4.4, 12.25, 0.33), V(4.4, 13.71, 0.33), V(-4.4, 13.71, 0.33)], [0, 0, 1, 0, 1, 1, 0, 1])
+  for (const s of [-1, 1]) {
+    b.add(new THREE.OctahedronGeometry(0.75), gold, move(s * 4.75, 12.98, 0.1, 0.9, 1.1, 0.35))
+    b.add(new THREE.OctahedronGeometry(0.5), gold, move(0, 12.98 + s * 1.12, 0.12, 1.7, 0.55, 0.35))
+  }
+  // كرنيش ودرابزين فوق
+  for (const [h, out, y] of [[0.24, 0.2, 0], [0.2, 0.5, 0.22], [0.16, 0.75, 0.4]]) b.box(light, 12, h, GATE_DEPTH + out * 2, 0, TOP + y, -GATE_DEPTH / 2)
+  const railY = TOP + 0.5
+  b.quad('iron', [V(-6, railY, 0.3), V(6, railY, 0.3), V(6, railY + 1.05, 0.3), V(-6, railY + 1.05, 0.3)], [0, 0, 5.7, 0, 5.7, 1, 0, 1], 1.15)
+  b.box(IRON, 12, 0.08, 0.1, 0, railY + 1.07, 0.3)
+  for (const x of [-5.9, -4.2, -2.6, 2.6, 4.2, 5.9]) {
+    b.box(light, 0.24, 1.15, 0.24, x, railY + 0.55, 0.3)
+    b.add(BALL, gold, move(x, railY + 1.3, 0.3, 0.17))
+  }
+  // القبة الفيروزي
+  const dz = -1.6
+  b.add(new THREE.CylinderGeometry(2.35, 2.5, 1.2, 24), light, move(0, TOP + 1.1, dz))
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2
+    b.add(BALL, gold, move(Math.sin(a) * 2.42, TOP + 1.25, dz + Math.cos(a) * 2.42, 0.2, 0.3, 0.12, a))
+  }
+  b.add(new THREE.CylinderGeometry(2.5, 2.5, 0.16, 24), gold, move(0, TOP + 1.75, dz))
+  b.add(new THREE.SphereGeometry(2.25, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), 0x2f9a98, move(0, TOP + 1.8, dz, 1, 1.12, 1))
+  for (let i = 0; i < 18; i++) b.add(new THREE.TorusGeometry(2.26, 0.055, 4, 10, Math.PI / 2), 0x1d7476, move(0, TOP + 1.8, dz, 1, 1.12, 1, (i / 18) * Math.PI * 2))
+  b.add(BALL, gold, move(0, TOP + 4.5, dz, 0.34, 0.3, 0.34))
+  b.add(BALL, gold, move(0, TOP + 4.95, dz, 0.22))
+  b.add(new THREE.ConeGeometry(0.12, 1.1, 8), gold, move(0, TOP + 5.6, dz))
+
+  // البرجين
+  const niche = (x: number, y: number, w: number, h: number, key: 'star' | null, color: number): void => {
+    // حنية بقوس مدبب: لوح جوه وإطار بارز
+    const pts = [[-w / 2, 0], [w / 2, 0], [w / 2, h * 0.62], [w * 0.3, h * 0.86], [0, h], [-w * 0.3, h * 0.86], [-w / 2, h * 0.62]].map(([px, py]) => new THREE.Vector2(px, py))
+    const g = new THREE.ShapeGeometry(new THREE.Shape(pts))
+    const guv = g.getAttribute('uv')
+    for (let i = 0; i < guv.count; i++) guv.setXY(i, guv.getX(i) / 1.3, guv.getY(i) / 1.3)
+    b.add(g, color, move(x, y, 0.26), { key: key ?? 'plain', flat: 1 })
+    for (let i = 0; i < pts.length; i++) {
+      const [p, q] = [pts[i], pts[(i + 1) % pts.length]]
+      const len = p.distanceTo(q)
+      b.add(BOX, light, move(x + (p.x + q.x) / 2, y + (p.y + q.y) / 2, 0.32, len + 0.14, 0.16, 0.2, 0, 0, Math.atan2(q.y - p.y, q.x - p.x)))
+    }
+  }
+  for (const s of [-1, 1]) {
+    const x = s * 8.1
+    const W = 4.5
+    const H = 15.6
+    b.box(stone, W, H, GATE_DEPTH + 0.4, x, H / 2, -GATE_DEPTH / 2)
+    b.box(light, W + 0.5, 1.1, GATE_DEPTH + 0.9, x, 0.55, -GATE_DEPTH / 2)
+    for (const y of [4.7, 9.1, 12.3]) {
+      b.box(light, W + 0.36, 0.24, GATE_DEPTH + 0.8, x, y, -GATE_DEPTH / 2)
+      b.box(light, W + 0.2, 0.16, GATE_DEPTH + 0.6, x, y - 0.24, -GATE_DEPTH / 2)
+    }
+    // أعمدة رخام في 3 أدوار
+    for (const [y, h] of [[1.1, 3.3], [4.85, 3.9], [9.25, 2.6]])
+      for (const k of [-1.75, 1.75]) {
+        b.add(new THREE.CylinderGeometry(0.24, 0.27, h - 0.5, 10), marble, move(x + k, y + h / 2, 0.42))
+        b.box(light, 0.66, 0.26, 0.5, x + k, y + 0.12, 0.4)
+        b.box(light, 0.7, 0.3, 0.54, x + k, y + h - 0.14, 0.4)
+      }
+    niche(x, 1.5, 1.9, 2.5, 'star', 0xffffff)
+    niche(x, 5.25, 2.2, 3.3, null, 0xc79b66)
+    niche(x, 9.5, 1.7, 2.3, 'star', 0xffffff)
+    for (const k of [-0.7, 0.7]) niche(x + k, 12.75, 0.85, 1.6, null, 0x6b4a30)
+    b.box(0x1f7f86, 3.4, 0.36, 0.06, x, 12.0, 0.24)
+    // الفانوس النحاس الكبير
+    b.box(gold, 0.05, 0.8, 0.05, x, 8.1, 0.75)
+    b.add(new THREE.ConeGeometry(0.5, 0.5, 8), gold, move(x, 7.6, 0.75))
+    b.add(new THREE.CylinderGeometry(0.52, 0.36, 1.1, 8), 0xffd777, move(x, 6.8, 0.75), { flat: 1.12 })
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      b.box(gold, 0.06, 1.12, 0.06, x + Math.sin(a) * 0.46, 6.8, 0.75 + Math.cos(a) * 0.46)
+    }
+    for (const [y, r] of [[7.36, 0.58], [6.24, 0.42]]) b.add(new THREE.CylinderGeometry(r, r, 0.1, 8), gold, move(x, y, 0.75))
+    b.add(new THREE.ConeGeometry(0.2, 0.5, 8), gold, move(x, 5.95, 0.75, 1, 1, 1, 0, Math.PI))
+    // تاج البرج
+    for (let i = 0; i < 8; i++) b.box(light, 0.3, 0.5, 0.6, x - W / 2 + 0.3 + i * 0.557, H - 0.15, 0.35)
+    b.box(light, W + 0.8, 0.3, GATE_DEPTH + 1.4, x, H + 0.2, -GATE_DEPTH / 2)
+    b.quad('iron', [V(x - W / 2, H + 0.35, 0.55), V(x + W / 2, H + 0.35, 0.55), V(x + W / 2, H + 1.4, 0.55), V(x - W / 2, H + 1.4, 0.55)], [0, 0, 2.2, 0, 2.2, 1, 0, 1], 1.15)
+    b.box(IRON, W, 0.08, 0.1, x, H + 1.42, 0.55)
+    for (const k of [-1, 1]) {
+      b.box(light, 0.6, 1.5, 0.6, x + (k * (W + 0.2)) / 2, H + 1.05, 0.45)
+      b.add(BALL, gold, move(x + (k * (W + 0.2)) / 2, H + 2.05, 0.45, 0.26, 0.34, 0.26))
+    }
+    // ضلفة الباب المفتوحة، لازقة في الجنب من جوه
+    const dx = s * (A - 0.12)
+    b.box(wood, 0.2, 5.6, 3.3, dx, 2.8, -2.6)
+    for (const y of [1.2, 4.3]) b.box(gold, 0.26, 0.22, 2.7, dx, y, -2.5)
+    for (let r = 0; r < 6; r++) for (let q = 0; q < 5; q++) b.box(gold, 0.27, 0.09, 0.09, dx, 0.6 + r * 0.9, -1.3 - q * 0.65)
+    // زرع في قدر نحاس
+    b.add(new THREE.CylinderGeometry(0.5, 0.32, 0.75, 10), gold, move(s * 5.3, 0.6, 1.3))
+    blob(b, 0x64ab38, s * 5.3, 1.3, 1.3, 0.6, s)
+  }
+  return b.build()
+}
+const ZERO = [0, 0, 0, 0, 0, 0, 0, 0]
+const BALL = new THREE.SphereGeometry(1, 10, 7)
+const MUQ = new THREE.ConeGeometry(1, 1.6, 5).rotateX(Math.PI)
