@@ -3,6 +3,18 @@ import react from '@vitejs/plugin-react'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize, resolve } from 'node:path'
 
+// نسخة التجربة: رابط أي برانش غير master على Vercel (أو HG_DEMO=1 محليًا). من غير قاعدة بيانات الطلبة خالص،
+// وبأسئلة وهمية، وبتفتح على شارع الوحدة الجديدة. كده التجارب ما تدخلش في الترتيب ولا لوحة المستر.
+const DEMO = process.env.VERCEL_ENV === 'preview' || process.env.HG_DEMO === '1'
+if (DEMO) {
+  process.env.VITE_SUPABASE_URL = ''
+  process.env.VITE_SUPABASE_ANON_KEY = ''
+}
+const DEMO_QUESTIONS = `export const QUESTIONS = Array.from({ length: 40 }, (_, i) => {
+  const a = 2 + (i % 9), b = 3 + ((i * 7) % 8)
+  return { id: 'demo-' + i, text: 'سؤال تجربة: ' + a + ' + ' + b + ' = كام؟', choices: [a + b, a + b + 1, a + b - 1, a + b + 3].map(String), correct: 0, level: i < 10 ? 'easy' : i < 20 ? 'medium' : 'hard' }
+})`
+
 // أداة تطوير فقط (لا تدخل في بناء الإنتاج): تسمح لصفحة convert.html بحفظ ملفات محوّلة
 // (webp وjson) داخل public/assets. مقيّدة بمسار assets/ وبامتدادات محددة وبحجم أقصى.
 function devSave(): Plugin {
@@ -49,7 +61,7 @@ function buildVersion(): Plugin {
   return {
     name: 'build-version',
     config(_, env) {
-      return { define: { __BUILD_ID__: JSON.stringify(env.command === 'build' ? id : 'dev') } }
+      return { define: { __BUILD_ID__: JSON.stringify(env.command === 'build' ? id : 'dev'), __DEMO__: JSON.stringify(DEMO) } }
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ v: id }) })
@@ -67,7 +79,7 @@ function stripAnswerBank(): Plugin {
     name: 'strip-answer-bank',
     apply: (_, env) => {
       if (env.command !== 'build') return false
-      if (process.env.VERCEL && !loadEnv(env.mode, process.cwd(), '').VITE_SUPABASE_URL)
+      if (process.env.VERCEL && !DEMO && !loadEnv(env.mode, process.cwd(), '').VITE_SUPABASE_URL)
         throw new Error('VITE_SUPABASE_URL مش متضاف في إعدادات Vercel')
       return true
     },
@@ -76,7 +88,7 @@ function stripAnswerBank(): Plugin {
       return /(^|\/)question-bank(\.ts)?$/.test(id) ? STUB : null
     },
     load(id) {
-      return id === STUB ? 'export const QUESTIONS = []' : null
+      return id === STUB ? (DEMO ? DEMO_QUESTIONS : 'export const QUESTIONS = []') : null
     },
   }
 }

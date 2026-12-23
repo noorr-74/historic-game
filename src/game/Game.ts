@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
+import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, buildDowntown, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
 
@@ -245,7 +246,7 @@ const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
 // ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
 const assetUrl = (file: string): string =>
-  file.startsWith('world/') || file.startsWith('round/') ? `/assets/${file}` : `/assets/cairo/${file}`
+  file.startsWith('world/') || file.startsWith('round/') || file.startsWith('unit-2/') ? `/assets/${file}` : `/assets/cairo/${file}`
 // العناصر اللي لازم تفضل واضحة بالليل (العملات والأسئلة والفانوس المضيء) لا تتلوّن بإضاءة المرحلة،
 // والعوائق تتلوّن نصف تلوين فقط حتى يشوفها اللاعب في الضلمة
 const UNTINTED = ['coin.webp', 'question-book.webp', 'round/lantern-glow.webp']
@@ -323,6 +324,10 @@ function cloudTexture(seed: number): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
 }
+
+// شارع التجربة: ?street=2 (أو نسخة التجربة) يفتح شارع الوحدة التانية في الجولة كلها، و?street=1 القديم. مؤقت لحد البوابة
+declare const __DEMO__: boolean
+const STREET = (new URLSearchParams(location.search).get('street') ?? (__DEMO__ ? '2' : '1')) === '2' ? 2 : 1
 
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
@@ -850,6 +855,7 @@ export class Game {
     this.sunLight.color.setRGB(1, 0.95, 0.81).multiply(tint)
     // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
     for (const m of facadeMaterials.values()) m.color.copy(tint)
+    this.downtown?.setTint(tint, fog)
     for (const [key, m] of spriteMaterials) {
       const file = key.replace('#soft', '')
       if (UNTINTED.includes(file)) continue
@@ -1035,7 +1041,66 @@ export class Game {
   private backdrop: THREE.Mesh | null = null
   private playerShadow = buildShadow(1.4, 1.0, 0.05, 0.9)
 
+  private downtown: Downtown | null = null
+
+  // شارع وسط البلد: نفس الطريق والحارات، بس المباني والرصيف مجسمات (downtown.ts)
+  private buildDowntownWorld(): void {
+    const groundTex = this.tileTexture('unit-2/ground-basalt.webp', 3.2, 7.2)
+    this.groundMat.map = groundTex
+    this.scrolls.push({ tex: groundTex, tile: 3.2 })
+    const WALK = 24
+    const walkTex = this.tileTexture('unit-2/sidewalk-light.webp', 4, WALK)
+    this.sidewalkMat.map = walkTex
+    this.scrolls.push({ tex: walkTex, tile: 4 })
+    const curbTex = this.tileTexture('unit-2/curb-light.webp', 1, 1)
+    curbTex.rotation = Math.PI / 2
+    curbTex.repeat.set(320 / 3.2, 1)
+    const curbMat = new THREE.MeshBasicMaterial({ map: curbTex })
+    facadeMaterials.set('unit-2/curb', curbMat)
+    this.curbTex = curbTex
+
+    const ground = new THREE.Mesh(box, this.groundMat)
+    ground.scale.set(7.2, 0.2, 320)
+    ground.position.set(0, -0.1, -90)
+    this.scene.add(ground)
+    const strip = (x: number, y: number, w: number): void => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), curbMat)
+      m.scale.set(w, 1, 320)
+      m.position.set(x, y, -90)
+      this.scene.add(m)
+    }
+    for (const side of [-1, 1]) {
+      const walk = new THREE.Mesh(box, this.sidewalkMat)
+      walk.scale.set(WALK, 0.35, 320)
+      walk.position.set(side * (3.6 + WALK / 2), 0.05, -90)
+      this.scene.add(walk)
+      strip(side * 3.72, 0.235, 0.4)
+      strip(side, 0.012, 0.2)
+      // وش الرصيف ناحية الطريق
+      const lip = part(box, 0xb9b4aa, 0.05, 0.24, 320, side * 3.52, 0.11, -90)
+      this.scene.add(lip)
+    }
+    this.scene.add(this.playerShadow)
+
+    const d = buildDowntown()
+    this.downtown = d
+    d.blocks.forEach((g, i) => {
+      for (const p of d.lampSpots[i]) {
+        const halo = new THREE.Sprite(this.lanternHaloMat)
+        halo.scale.set(3.2, 3.2, 1)
+        halo.position.copy(p)
+        halo.visible = false
+        g.add(halo)
+        this.lanterns.push(halo)
+      }
+      this.scene.add(g)
+    })
+    this.scene.add(d.palace)
+  }
+  private curbTex: THREE.Texture | null = null
+
   private buildWorld(): void {
+    if (STREET === 2) return this.buildDowntownWorld()
     // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة
     const groundTex = this.tileTexture('world/ground-cobble.webp', 4.2, 7.2)
     this.groundMat.map = groundTex
@@ -1780,6 +1845,13 @@ export class Game {
   private moveWorld(speed: number, dt: number): void {
     const dz = speed * dt
     for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
+    if (this.curbTex) this.curbTex.offset.x -= dz / 3.2
+    if (this.downtown)
+      for (const b of this.downtown.blocks) {
+        b.position.z += dz
+        if (b.position.z > BLOCK_START_Z + BLOCK_LENGTH) b.position.z -= BLOCK_COUNT * BLOCK_LENGTH
+        pickDetail(b)
+      }
     for (const o of this.obstacles) {
       o.mesh.position.z += dz
       if (o.vz && speed > 0) {
