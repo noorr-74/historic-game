@@ -169,7 +169,7 @@ async function scenes(): Promise<void> {
 
 
 /**
- * أصول ديكور القاهرة (design/proposals/world): واجهات، قطع منفصلة، أرضيات، خلفية.
+ * أصول ديكور القاهرة (design/units/unit-1/street): واجهات، قطع منفصلة، أرضيات، خلفية.
  * key: all = حذف الرمادي #E6E6E6 من كل الحواف، top = من الأعلى فقط (الواجهات تتكرر أفقيًا فلا نثقب جانبيها)،
  * topsides = الأعلى والجانبان (الخلفية: أسفلها ضباب رملي)، none = ملء كامل (بلاطات)
  */
@@ -190,7 +190,7 @@ const WORLD: Array<[string, 'all' | 'top' | 'topsides' | 'none', number, boolean
 ]
 
 /**
- * صور نهاية الجولة والليل (design/proposals/round، أمر 015). نفس مفاتيح WORLD.
+ * صور نهاية الجولة والليل (design/proposals/round، وخلفية الليل ونور الفانوس في design/units/unit-1/street، أمر 015). نفس مفاتيح WORLD.
  * القلعة بالليل فيها خربشة داكنة على القبتين من التوليد؛ نرممها (ROUND_FIX) قبل حذف الخلفية.
  */
 const ROUND: Array<[string, 'all' | 'top' | 'topsides' | 'none', number, boolean?]> = [
