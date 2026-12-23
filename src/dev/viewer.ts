@@ -74,7 +74,7 @@ try {
   if (charName) {
     // الشخصية الملوّنة كما ستظهر في اللعبة: /viewer.html?char=ali&play=run|idle
     const c = await loadMixamoCharacter({
-      model: charName === 'teacher' && params.get('uv') !== '0' ? '/assets/models/teacher/teacher-uv.fbx' : `/assets/models/${charName}/${charName}.fbx`,
+      model: charName === 'teacher' && params.get('uv') !== '0' ? '/design/characters/fbx/teacher-uv.fbx' : `/design/characters/fbx/${charName}.fbx`,
       uvTexture: charName === 'teacher' && params.get('uv') !== '0' ? '/assets/models/teacher/body-uv.webp' : undefined,
       animations: Object.fromEntries(
         ['run', 'idle', 'jump', 'slide', 'trip', 'ali-angry'].map((n) => [n, `/assets/models/anims/${n}.json`]),

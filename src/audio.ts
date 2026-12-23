@@ -288,6 +288,7 @@ const LEAD_IN = 0.021
 const LOOP_OFFSET = (1105 + 5808) / 48000 - LEAD_IN
 const bufs: Partial<Record<Track, AudioBuffer>> = {}
 const loading: Partial<Record<Track, boolean>> = {}
+const files = new Map<string, Promise<AudioBuffer>>()
 let wanted: Track | null = null
 let wantedDelay = 0
 let current: { track: Track; src: AudioBufferSourceNode; out: GainNode; startAt: number } | null = null
@@ -298,15 +299,18 @@ function loadMusic(): void {
   for (const k of Object.keys(TRACKS) as Track[]) {
     if (loading[k]) continue
     loading[k] = true
-    fetch(import.meta.env.BASE_URL + TRACKS[k].url)
-      .then((r) => r.arrayBuffer())
-      .then((ab) => ctx!.decodeAudioData(ab))
+    // شاشة البداية والجولة نفس الملف: بينزل ويتفك مرة واحدة
+    const url = TRACKS[k].url
+    const file = files.get(url) ?? fetch(import.meta.env.BASE_URL + url).then((r) => r.arrayBuffer()).then((ab) => ctx!.decodeAudioData(ab))
+    files.set(url, file)
+    file
       .then((b) => {
         bufs[k] = b
         if (wanted === k) applyMusic()
       })
       .catch(() => {
         loading[k] = false
+        files.delete(url)
       })
   }
 }

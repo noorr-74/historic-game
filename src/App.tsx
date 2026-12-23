@@ -33,7 +33,7 @@ const ANSWER_SECONDS = 30
 const FEEDBACK_MS = 750
 
 // صور المشاهد (بخلفية شفافة): لقطة البداية، ولقطة الإمساك القريبة
-const SCENE_FILES = ['teacher-intro', 'ali-intro', 'catch-close']
+const SCENE_FILES = ['teacher-intro', 'ali-intro']
 const ROUND_FILES = ['win-teacher', 'win-ali', 'teaser-ali-eyes', 'magnet-pickup']
 // لقطة الإمساك: أفضل صورة فقط (الوجهان كبيران وواضحان واليد على الياقة)، تبدأ لما يصل محمد علي للمستر
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
@@ -222,8 +222,6 @@ export default function App() {
         console.warn('scene images failed, keeping the 3D intro', e)
         game.setSceneMode(false)
       })
-    // صور النهاية والتشويق: تحميل مسبق في الخلفية
-    for (const n of ROUND_FILES) new Image().src = roundUrl(n)
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
     return () => {
       cancelled = true
@@ -324,6 +322,19 @@ export default function App() {
     const id = window.setTimeout(() => setScorePop(null), 1400)
     return () => window.clearTimeout(id)
   }, [scorePop])
+
+  // صور الإمساك والفوز والتشويق: بتتحمّل في الخلفية بعد ما زرار ابدأ يفتح، عشان ما تزاحمش اللي الطالب شايفه
+  useEffect(() => {
+    if (hud.loading) return
+    const img = new Image()
+    img.src = sceneUrl('catch-close')
+    img.decode().catch((e) => {
+      console.warn('catch image failed, using the 3D scene', e)
+      setScenesOk(false)
+      gameRef.current?.setSceneMode(false)
+    })
+    for (const n of ROUND_FILES) new Image().src = roundUrl(n)
+  }, [hud.loading])
 
   // ---------- مرحلة جديدة من اليوم ----------
   const prevStage = useRef(0)

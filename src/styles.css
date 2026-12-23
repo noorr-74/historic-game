@@ -24,7 +24,10 @@ body {
   overflow: hidden;
   touch-action: none;
 }
-.viewport { position: absolute; inset: 0; }
+/* لحد ما صور الشارع توصل: سما ورملي هادي، وبعدها الشارع يظهر مرة واحدة */
+.viewport { position: absolute; inset: 0; background: linear-gradient(#5e9fdf 0%, #a9d2f2 26%, #f3dcae 42%, #c99f70 43%, #a87c52 100%); }
+.viewport canvas { opacity: 0; transition: opacity 0.5s ease-out; }
+.viewport.ready canvas { opacity: 1; }
 
 .hud {
   position: absolute; top: 0; left: 0; right: 0;
