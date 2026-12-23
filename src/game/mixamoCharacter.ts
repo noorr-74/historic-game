@@ -1,8 +1,32 @@
 import * as THREE from 'three'
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { withRetry } from './retry'
+import { unpackCharacter } from './characterPack'
+
+// كل ملفات الشخصية بتبدأ تتحمّل مع بعض من أول لحظة، بدل ما الرأس تستنى الجسم والصور تستنى الرأس.
+// كل خطوة بعد كده بتاخد ملفها الجاهز (أو بتحمّله لو ما كانش بدأ).
+const early = new Map<string, Promise<unknown>>()
+function begin(url: string, load: () => Promise<unknown>): void {
+  if (early.has(url)) return
+  const p = withRetry(load)
+  p.catch(() => undefined) // الخطأ بيتعامل معاه اللي هياخد الملف
+  early.set(url, p)
+}
+function take<T>(url: string, load: () => Promise<T>): Promise<T> {
+  const p = early.get(url) as Promise<T> | undefined
+  early.delete(url)
+  return p ?? withRetry(load)
+}
+const loadGltf = (url: string) => () => new GLTFLoader().loadAsync(url)
+const loadTexture = (url: string) => () => new THREE.TextureLoader().loadAsync(url)
+/** جسم الشخصية: الصيغة الخفيفة (.bin) في اللعبة، أو FBX في أدوات التطوير */
+const loadBody = (url: string) => async (): Promise<THREE.Group> => {
+  if (/\.fbx$/i.test(url)) return (await fbxLoader()).loadAsync(url)
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`${res.status} ${url}`)
+  return unpackCharacter(await res.arrayBuffer())
+}
 
 // شخصية محمّلة من Mixamo (FBX بهيكل عظمي) وملوّنة وقت التحميل بإسقاط صور التصميم المعتمدة
 // (أمام وخلف) كألوان رؤوس. الخطوات: تحميل، تلوين، ثم تشغيل حركات (جري، وقوف...) بنفس الهيكل.
@@ -238,7 +262,7 @@ async function attachHead(
   }
   if (old.isEmpty()) return
 
-  const gltf = await withRetry(() => new GLTFLoader().loadAsync(head.model))
+  const gltf = await take(head.model, loadGltf(head.model))
   let src: THREE.Mesh | undefined
   gltf.scene.traverse((o) => {
     if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
@@ -275,9 +299,8 @@ async function attachHead(
   const gs = gb.getSize(new THREE.Vector3())
   const gc = gb.getCenter(new THREE.Vector3())
 
-  const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await withRetry(() => loader.loadAsync(url))
+    const t = await take(url, loadTexture(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -399,7 +422,7 @@ async function attachHands(
   if (!si || !sw || !mesh.parent) return
   const bones = mesh.skeleton.bones
 
-  const gltf = await withRetry(() => new GLTFLoader().loadAsync(hands.model))
+  const gltf = await take(hands.model, loadGltf(hands.model))
   let src: THREE.Mesh | undefined
   gltf.scene.traverse((o) => {
     if (!src && (o as THREE.Mesh).isMesh) src = o as THREE.Mesh
@@ -416,9 +439,8 @@ async function attachHands(
   const gs = gb.getSize(new THREE.Vector3())
   const gc = gb.getCenter(new THREE.Vector3())
 
-  const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await withRetry(() => loader.loadAsync(url))
+    const t = await take(url, loadTexture(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -713,9 +735,8 @@ async function applyBodyTexture(
   geo.computeBoundingBox()
   const box = geo.boundingBox!
   const H = box.max.y - box.min.y
-  const loader = new THREE.TextureLoader()
   const load = async (url: string): Promise<THREE.Texture> => {
-    const t = await withRetry(() => loader.loadAsync(url))
+    const t = await take(url, loadTexture(url))
     t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = 4
     return t
@@ -847,8 +868,8 @@ interface PackedClip {
 }
 
 /** حركة من JSON المضغوط (src/dev/convert.ts) أو من FBX مباشرة */
-async function loadClip(loader: FBXLoader, url: string): Promise<THREE.AnimationClip | null> {
-  if (!url.endsWith('.json')) return (await withRetry(() => loader.loadAsync(url))).animations[0] ?? null
+async function loadClip(url: string): Promise<THREE.AnimationClip | null> {
+  if (!url.endsWith('.json')) return (await withRetry(async () => (await fbxLoader()).loadAsync(url))).animations[0] ?? null
   const j = await withRetry(async () => {
     const res = await fetch(url)
     if (!res.ok) throw new Error(`${res.status} ${url}`)
@@ -866,24 +887,39 @@ const PINGPONG = new Set(['idle', 'angry', 'ali-angry'])
 // ملفات FBX فيها أسماء صور خامات قديمة (زي teacher-texture.png) مش موجودة على الموقع، وإحنا أصلًا
 // بنبدّل الخامات بعد التحميل. فبنحوّل أي صورة يطلبها الـ FBX لبكسل شفاف بدل ما تطلع غلطة 404.
 const EMPTY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
-const fbxManager = new THREE.LoadingManager()
-fbxManager.setURLModifier((url) => (/\.(png|jpe?g|tga|bmp)(\?|$)/i.test(url) && !url.startsWith('data:') ? EMPTY_PNG : url))
+// (للتطوير بس: اللعبة نفسها ما بتحمّلش FBX، فالكود ده ملف منفصل ما بينزلش للطالب)
+async function fbxLoader() {
+  const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
+  const manager = new THREE.LoadingManager()
+  manager.setURLModifier((url) => (/\.(png|jpe?g|tga|bmp)(\?|$)/i.test(url) && !url.startsWith('data:') ? EMPTY_PNG : url))
+  return new FBXLoader(manager)
+}
 
 export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCharacter> {
-  const loader = new FBXLoader(fbxManager)
   const missing: string[] = []
-  const [fbx, front, back, uvTex] = await Promise.all([
-    withRetry(() => loader.loadAsync(opts.model)),
-    loadFigureImage(opts.frontImage),
-    loadFigureImage(opts.backImage),
+  for (const part of [opts.head, opts.hands]) {
+    if (!part) continue
+    begin(part.model, loadGltf(part.model))
+    for (const url of [part.front, part.back]) begin(url, loadTexture(url))
+  }
+  if (opts.head) for (const url of [opts.head.left, opts.head.right]) begin(url, loadTexture(url))
+  const entries = Object.entries(opts.animations)
+  const clipsReady = Promise.all(entries.map(([, url]) => loadClip(url)))
+  clipsReady.catch(() => undefined)
+  // صورتين الأمام والخلف للتلوين بس، فاللي ليه خامة جاهزة (المستر) ما بيحمّلهمش غير لو الخامة فشلت
+  const loadFigures = (): Promise<[FigureImage, FigureImage]> => Promise.all([loadFigureImage(opts.frontImage), loadFigureImage(opts.backImage)])
+  const [fbx, uvTex, early2] = await Promise.all([
+    withRetry(loadBody(opts.model)),
     opts.uvTexture
-      ? withRetry(() => new THREE.TextureLoader().loadAsync(opts.uvTexture!)).catch((e) => {
+      ? withRetry(loadTexture(opts.uvTexture)).catch((e) => {
           console.warn('uv texture failed, falling back to vertex colours', e)
           missing.push('uv texture')
           return null
         })
       : Promise.resolve(null),
+    opts.uvTexture ? null : loadFigures(),
   ])
+  const figures = uvTex ? null : (early2 ?? (await loadFigures()))
   if (uvTex) {
     uvTex.colorSpace = THREE.SRGBColorSpace
     uvTex.anisotropy = 4
@@ -899,7 +935,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     if (uvTex) {
       m.material = new THREE.MeshLambertMaterial({ map: uvTex, side: THREE.DoubleSide })
     } else {
-      bakeColors(m.geometry, front, back)
+      bakeColors(m.geometry, figures![0], figures![1])
       m.material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
     }
     m.frustumCulled = false
@@ -964,8 +1000,7 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
 
   const mixer = new THREE.AnimationMixer(fbx)
   const actions: Record<string, THREE.AnimationAction> = {}
-  const entries = Object.entries(opts.animations)
-  const clips = await Promise.all(entries.map(([, url]) => loadClip(loader, url)))
+  const clips = await clipsReady
   entries.forEach(([name], i) => {
     const clip = clips[i]
     if (!clip) return

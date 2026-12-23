@@ -247,6 +247,32 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 
 // ---------- الصور (سبرايت) ----------
 const loader = new THREE.TextureLoader()
+// صور الشارع نفسه: الشارع بيظهر مرة واحدة لما يكملوا، بدل ما يبان أسود وهو بيتجمّع (وقبلها خلفية هادية من styles.css)
+const worldFiles: Promise<void>[] = []
+function loadWorld(url: string): THREE.Texture {
+  let tex!: THREE.Texture
+  worldFiles.push(new Promise((done) => (tex = loader.load(url, () => done(), undefined, () => done()))))
+  return tex
+}
+// حاجات مش باينة في أول الجولة (قلعة الليل ونور الفوانيس): بتتحمّل في الهدوء بعد ما الشخصيات تخلص، فما تعطّلش زرار ابدأ
+const later: Array<() => void> = []
+let laterStarted = false
+function loadLater(url: string): THREE.Texture {
+  const tex = new THREE.Texture()
+  const go = (): void => {
+    new THREE.ImageLoader().load(url, (img) => {
+      tex.image = img
+      tex.needsUpdate = true
+    })
+  }
+  if (laterStarted) go()
+  else later.push(go)
+  return tex
+}
+function startLater(): void {
+  laterStarted = true
+  for (const go of later.splice(0)) go()
+}
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
 // ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
@@ -262,7 +288,7 @@ function spriteMaterial(file: string, soft = false): THREE.SpriteMaterial {
   const key = file + (soft ? '#soft' : '')
   let m = spriteMaterials.get(key)
   if (!m) {
-    const tex = loader.load(assetUrl(file))
+    const tex = file === 'round/lantern-glow.webp' ? loadLater(assetUrl(file)) : loader.load(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 4
     m = new THREE.SpriteMaterial({ map: tex, alphaTest: soft ? 0.03 : 0.35, transparent: soft, depthWrite: !soft })
@@ -349,7 +375,7 @@ const facadeMaterials = new Map<string, THREE.MeshBasicMaterial>()
 function facadeMaterial(file: string): THREE.MeshBasicMaterial {
   let m = facadeMaterials.get(file)
   if (!m) {
-    const tex = loader.load(assetUrl(file))
+    const tex = loadWorld(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 8
     m = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5 })
@@ -469,12 +495,19 @@ export class Game {
   // موديل المدرس الحقيقي: نفس الفكرة؛ المجسم المبني بالكود يتولى المنطق (الموضع والسقوط والانزلاق)
   private playerModel: MixamoCharacter | null = null
   private playerAnim = ''
-  // عدد الموديلات التي لم يكتمل تحميلها بعد (تنجح أو تفشل)؛ زر البدء ينتظر صفرها
-  private pendingModels = 2
+  // اللي لسه ما خلصش تحميل (ينجح أو يفشل): الشخصيتين وصور الشارع؛ زر البدء ينتظر صفرها
+  private pendingModels = 3
+  private showWorld(): void {
+    this.container.classList.add('ready')
+    this.modelDone()
+  }
   private modelDone(): void {
     this.pendingModels = Math.max(0, this.pendingModels - 1)
-    // شارع التانية بيتبني بعد ما الشخصيات تخلص، وإحنا لسه في شاشة البداية، عشان ما يقطّعش وإحنا بنجري
-    if (this.pendingModels === 0) this.buildDowntownWorld()
+    if (this.pendingModels === 0) {
+      startLater()
+      // شارع التانية بيتبني بعد ما الأساسي يخلص، وإحنا لسه في شاشة البداية، عشان ما يقطّعش وإحنا بنجري
+      this.buildDowntownWorld()
+    }
     this.emit(true)
   }
   private disposed = false
@@ -618,12 +651,13 @@ export class Game {
 
     this.buildWorld()
     this.buildSky()
+    void Promise.all(worldFiles).then(() => this.showWorld())
     this.scene.add(this.fillLight, this.fillLight.target)
     this.scene.add(this.player.root)
     this.scene.add(this.ali.root)
     const base = import.meta.env.BASE_URL
     this.loadModel('ali', {
-      model: `${base}assets/models/ali/ali.fbx`,
+      model: `${base}assets/models/ali/ali.bin`,
       animations: {
         run: `${base}assets/models/anims/run.json`,
         idle: `${base}assets/models/anims/idle.json`,
@@ -641,7 +675,7 @@ export class Game {
       m.play('idle', 0)
     })
     this.loadModel('teacher', {
-      model: `${base}assets/models/teacher/teacher-uv.fbx`,
+      model: `${base}assets/models/teacher/teacher.bin`,
       uvTexture: `${base}assets/models/teacher/body-uv.webp`,
       animations: {
         run: `${base}assets/models/anims/run.json`,
@@ -939,7 +973,7 @@ export class Game {
     this.skyGroup.add(dome)
 
     // السحاب: من الأفق لحد 60 درجة. الصورة بتغطي النص اللي قدامنا، وبتتعكس ورانا
-    const map = loader.load('/assets/world/clouds.webp')
+    const map = loadWorld('/assets/world/clouds.webp')
     map.wrapS = THREE.MirroredRepeatWrapping
     this.clouds = new THREE.Mesh(
       new THREE.SphereGeometry(210, 48, 10, 0, Math.PI * 2, Math.PI / 6, Math.PI / 3),
@@ -1071,7 +1105,7 @@ export class Game {
   // ---------- العالم ----------
   // نسيج أرضية متكرر (يتحرك بإزاحة الإحداثيات مع سرعة العالم): tile = طول البلاطة بوحدات العالم
   private tileTexture(file: string, tile: number, width: number): THREE.Texture {
-    const tex = loader.load(assetUrl(file))
+    const tex = loadWorld(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping
     tex.anisotropy = 8
@@ -1200,7 +1234,7 @@ export class Game {
     this.scrolls.push({ tex: walkTex, tile: 3.4 })
 
     // خلفية آخر الشارع: مسجد وقلعة ثابتان بعيدًا (بعيدان جدًا فلا يتحركان)، بدون ضباب لأن أسفلها يتلاشى بلون الضباب
-    const bdTex = loader.load('/assets/world/backdrop-citadel.webp')
+    const bdTex = loadWorld('/assets/world/backdrop-citadel.webp')
     bdTex.colorSpace = THREE.SRGBColorSpace
     const bd = new THREE.Mesh(
       new THREE.PlaneGeometry(200, 100),
@@ -1211,7 +1245,7 @@ export class Game {
     this.scene.add(bd)
     this.backdrop = bd
     // نسخة الليل من نفس القلعة بنفس المقاس والمكان، تظهر فوق نسخة النهار تدريجيًا مع الليل
-    const nightTex = loader.load('/assets/round/backdrop-citadel-night.webp')
+    const nightTex = loadLater('/assets/round/backdrop-citadel-night.webp')
     nightTex.colorSpace = THREE.SRGBColorSpace
     const bdn = new THREE.Mesh(
       bd.geometry,
