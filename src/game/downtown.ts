@@ -934,33 +934,128 @@ function buildBlock(variant: number, side: number): THREE.Group {
   return b.build()
 }
 
-/** قصر عابدين مبسّط في آخر الشارع (مؤقت لحد صورة شات) */
+/**
+ * قصر عابدين في آخر الشارع، على شكل واجهته الحقيقية: مبنى طويل من دورين، الأرضي حجر بخطوط أفقية، والعلوي شبابيك
+ * بشيش أخضر بينها أعمدة ملزوقة وتحتها درابزين، وسور فوق الكرنيش، وفي النص مدخل أعلى بقوس كبير وفوقه علم المملكة.
+ * (الأسطح لحد دلوقتي ألوان سادة، وصور شات بتيجي في أمر القصر)
+ */
 function buildPalace(): THREE.Mesh {
   const b = new Batch()
-  const c = 0xe6cda3
-  b.box(c, 78, 11, 6, 0, 5.5, -3)
-  b.box(c, 80, 0.9, 7, 0, 11.3, -3)
-  for (const x of [-34, 34]) {
-    b.box(c, 11, 13, 7.5, x, 6.5, -3)
-    b.box(c, 12, 0.9, 8.5, x, 13.4, -3)
+  const [stone, light, line, green, granite, dark] = [0xd9bf92, 0xfff0d0, 0x957648, 0x2f6b55, 0x743c2c, 0x33200f]
+  const curtain = 0xe9cf9a
+  const [G, U] = [4.6, 5.1] // ارتفاع الدورين
+  const TOP = G + U
+  /** شباك مقفول بالشيش، أو مفتوح وراه ستارة (بتنوّر بالليل) */
+  const pane = (x: number, y: number, w: number, h: number, z: number, open: boolean): void => {
+    b.box(light, w + 0.34, h + 0.34, 0.16, x, y, z)
+    if (open) b.add(BOX, curtain, move(x, y, z + 0.06, w, h, 0.14), { flat: BULB * 0.95 })
+    else b.box(green, w, h, 0.14, x, y, z + 0.06)
+    b.box(open ? green : 0x2d5f4c, 0.07, h, 0.18, x, y, z + 0.07)
   }
-  b.box(c, 19, 13.4, 8, 0, 6.7, -2.4)
-  for (let i = 0; i < 6; i++) b.add(new THREE.CylinderGeometry(0.62, 0.7, 9, 9), 0xfff6e2, move(-7.5 + i * 3, 6.6, 2.6))
-  b.box(c, 20, 1.3, 9, 0, 11.8, -1.4)
-  b.box(c, 20, 2, 8.6, 0, 1, -1.2)
-  const tri = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-10, 0), new THREE.Vector2(10, 0), new THREE.Vector2(0, 4)]), { depth: 6, bevelEnabled: false })
-  b.add(tri, c, move(0, 12.4, -3))
-  for (let r = 0; r < 2; r++)
-    for (let i = 0; i < 24; i++) {
-      const x = -37 + i * 3.2
-      if (Math.abs(x) < 10) continue
-      b.box(0x5d6a70, 1.2, r ? 2.4 : 2.9, 0.2, x, r ? 8.4 : 3.6, Math.abs(x) > 28.5 ? 0.85 : 0.1)
+  /** جناح من x0 لـ x1 مقسوم لشبابيك، ووشه عند z */
+  const wing = (x0: number, x1: number, bays: number, z: number, extra = 0): void => {
+    const [w, xc] = [x1 - x0, (x0 + x1) / 2]
+    const H = TOP + extra
+    b.box(stone, w, H, 5, xc, H / 2, z - 2.5)
+    b.box(line, w + 0.2, 0.7, 5.2, xc, 0.35, z - 2.5)
+    for (let k = 1; k < 7; k++) b.box(line, w, 0.09, 0.06, xc, 0.7 + k * 0.52, z)
+    b.box(light, w + 0.3, 0.34, 5.4, xc, G, z - 2.5)
+    b.box(light, w + 0.5, 0.42, 5.8, xc, H - 0.1, z - 2.5)
+    b.box(line, w + 0.2, 0.14, 5.4, xc, H - 0.42, z - 2.5)
+    b.box(light, w + 1, 0.26, 6.6, xc, H + 0.24, z - 2.5)
+    // السور اللي فوق
+    b.box(stone, w, 0.8, 0.4, xc, H + 0.76, z - 0.2)
+    b.box(light, w + 0.2, 0.18, 0.6, xc, H + 1.22, z - 0.2)
+    const bw = w / bays
+    for (let i = 0; i <= bays; i++) {
+      const x = x0 + i * bw
+      b.box(light, 0.6, 1.15, 0.62, x, H + 0.86, z - 0.18)
+      b.add(new THREE.CylinderGeometry(0.25, 0.29, U - 1.3, 8), light, move(x, G + 0.5 + (U - 1.3) / 2, z + 0.14))
+      b.box(light, 0.74, 0.3, 0.5, x, H - 0.66, z + 0.12)
+      b.box(light, 0.72, 0.36, 0.5, x, G + 0.36, z + 0.12)
     }
+    for (let i = 0; i < bays; i++) {
+      const x = x0 + (i + 0.5) * bw
+      const n = Math.round(Math.abs(x) * 1.7) + i
+      pane(x, 2.35, 1.15, 1.75, z, n % 4 === 1)
+      pane(x, G + 2.35, 1.2, 2.75, z, n % 5 < 2)
+      b.box(light, 1.9, 0.2, 0.34, x, G + 4.0, z + 0.1)
+      // درابزين تحت الشباك
+      b.box(light, bw - 0.7, 0.14, 0.36, x, G + 0.86, z + 0.16)
+      for (let k = -2; k <= 2; k++) b.box(light, 0.13, 0.56, 0.2, x + k * ((bw - 1.1) / 4), G + 0.52, z + 0.14)
+    }
+  }
+  for (const s of [-1, 1]) {
+    const span = (a: number, c: number): [number, number] => (s < 0 ? [-c, -a] : [a, c])
+    wing(...span(4.9, 25.9), 7, 0)
+    wing(...span(25.9, 33.9), 2, 1.1, 0.5)
+  }
+
+  // المدخل في النص: أعلى وطالع لقدام
+  const [W, H, z] = [9.8, 12.6, 1.5]
+  b.box(stone, W, H, 6.5, 0, H / 2, z - 3.25)
+  b.box(granite, W + 0.24, 1.1, 6.7, 0, 0.55, z - 3.25)
+  for (let k = 1; k < 7; k++) b.box(line, W, 0.09, 0.06, 0, 1.0 + k * 0.52, z)
+  b.box(light, W + 0.3, 0.3, 6.8, 0, G, z - 3.25)
+  for (const x of [-4.45, 4.45]) b.box(light, 0.9, H - 1.1, 0.3, x, 1.1 + (H - 1.1) / 2, z + 0.06)
+  for (const [w, h, y] of [[0.4, 0.4, -0.35], [1.1, 0.34, 0.02], [1.7, 0.24, 0.3]]) b.box(light, W + w, h, 6.5 + w, 0, H + y, z - 3.25)
+  b.box(stone, W, 0.9, 0.5, 0, H + 0.84, z - 0.2)
+  b.box(light, W + 0.3, 0.2, 0.7, 0, H + 1.36, z - 0.2)
+  b.box(stone, 3.6, 1.5, 0.7, 0, H + 1.5, z - 0.1)
+  b.box(light, 4, 0.24, 0.9, 0, H + 2.3, z - 0.1)
+  b.add(new THREE.CylinderGeometry(0.62, 0.62, 0.2, 14), 0xd9a441, move(0, H + 1.5, z + 0.32, 1, 1, 1, 0, Math.PI / 2))
+  // الشباك المقوّس الكبير: برواز، وإزاز بينوّر بالليل، وأضلاع
+  const arc = (r: number, d: number, y: number, zz: number, color: number, flat?: number): void => {
+    const sh = new THREE.Shape([new THREE.Vector2(-r, 0), new THREE.Vector2(r, 0)])
+    sh.absarc(0, 0, r, 0, Math.PI, false)
+    b.add(new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false, curveSegments: 14 }), color, move(0, y, zz), flat ? { flat } : {})
+  }
+  const ay = G + 3.6
+  arc(2.35, 0.3, ay, z, light)
+  b.box(light, 4.7, 1.5, 0.3, 0, ay - 0.72, z + 0.15)
+  arc(1.85, 0.12, ay, z + 0.3, curtain, BULB * 0.95)
+  b.add(BOX, curtain, move(0, ay - 0.6, z + 0.36, 3.7, 1.2, 0.12), { flat: BULB * 0.95 })
+  for (const a of [0.6, 1.1, Math.PI / 2, 2.04, 2.54]) b.add(BOX, green, move(Math.cos(a) * 0.92, ay + Math.sin(a) * 0.92, z + 0.44, 1.85, 0.09, 0.08, 0, 0, a))
+  for (const x of [-0.95, 0.95]) b.box(green, 0.1, 1.2, 0.1, x, ay - 0.6, z + 0.45)
+  b.box(green, 3.8, 0.12, 0.12, 0, ay, z + 0.45)
+  b.box(light, 0.6, 1.1, 0.5, 0, ay + 2.35, z + 0.22)
+  // عمودين كل ناحية جنب القوس
+  for (const x of [-3.5, 3.5]) {
+    pane(x, G + 2.7, 0.85, 2.6, z, false)
+    b.box(light, 1.5, 0.22, 0.4, x, G + 4.4, z + 0.1)
+  }
+  // الباب: عمودين وفرنتون مثلث، وقوس غامق
+  for (const x of [-1.75, 1.75]) {
+    b.box(granite, 0.8, 1.2, 1.1, x, 0.6, z + 0.5)
+    b.add(new THREE.CylinderGeometry(0.3, 0.34, 2.9, 10), light, move(x, 2.65, z + 0.5))
+    b.box(light, 0.86, 0.26, 1, x, 4.2, z + 0.45)
+  }
+  b.box(light, 4.8, 0.4, 1.3, 0, 4.5, z + 0.5)
+  const tri = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-2.6, 0), new THREE.Vector2(2.6, 0), new THREE.Vector2(0, 1.25)]), { depth: 1.2, bevelEnabled: false })
+  b.add(tri, light, move(0, 4.7, z))
+  b.box(dark, 2.3, 2.6, 0.2, 0, 1.3, z + 0.02)
+  arc(1.15, 0.12, 2.6, z, dark)
+  for (const x of [-2.75, 2.75]) {
+    b.box(0x2b2a29, 0.12, 0.7, 0.12, x, 2.5, z + 0.5)
+    b.add(new THREE.SphereGeometry(0.34, 8, 6), 0xffe2a0, move(x, 3.1, z + 0.5), { flat: BULB })
+  }
+  // علم المملكة: أخضر وعليه الهلال
+  const fy = H + 2.4
+  b.add(CYL, 0xd8c49a, move(0, fy + 2.5, z - 0.6, 0.1, 5, 0.1))
+  for (let i = 0; i < 6; i++) {
+    const [p, q] = [i / 6, (i + 1) / 6]
+    const [Y, wave] = [fy + 4.9, (t: number): number => Math.sin(t * 5.5) * 0.35 * t]
+    b.quad('plain', [V(0.1 + p * 4, Y - 2.6 - p * 0.3, z - 0.6 + wave(p)), V(0.1 + q * 4, Y - 2.6 - q * 0.3, z - 0.6 + wave(q)), V(0.1 + q * 4, Y - q * 0.3, z - 0.6 + wave(q)), V(0.1 + p * 4, Y - p * 0.3, z - 0.6 + wave(p))], ZERO, 1 - 0.12 * Math.cos(q * 5.5), 0x0c6b3a)
+  }
+  b.add(new THREE.TorusGeometry(0.62, 0.17, 5, 14, Math.PI * 1.45), 0xffffff, move(1.75, fy + 3.45, z - 0.2, 1, 1, 0.4, 0, 0, Math.PI * 0.28), { flat: 1 })
+
   const mesh = b.build().children[0] as THREE.Mesh
-  mesh.material = (mesh.material as THREE.MeshBasicMaterial).clone()
-  ;(mesh.material as THREE.MeshBasicMaterial).fog = false
+  mesh.material = bulbMaterial(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, fog: false }))
   return mesh
 }
+
+// القصر بالليل متسلّط عليه نور دافي، فيبان من آخر الشارع
+const FLOOD = new THREE.Color(0xffd9a0)
 
 export interface Downtown {
   /** الحتت المتحركة (كل واحدة بتلف لآخر الشارع لما تعدّي الكاميرا) */
@@ -1013,7 +1108,7 @@ export function buildDowntown(): Downtown {
   }
   const palace = buildPalace()
   palace.position.set(0, 0, -178)
-  palace.scale.setScalar(1.2)
+  palace.scale.setScalar(2.5)
   palace.matrixAutoUpdate = true
   return {
     blocks,
@@ -1025,7 +1120,7 @@ export function buildDowntown(): Downtown {
       nightLight.value = THREE.MathUtils.clamp((night - 0.12) / 0.5, 0, 1)
       all.spill.opacity = nightLight.value * 0.5
       all.spill.visible = nightLight.value > 0.01
-      ;(palace.material as THREE.MeshBasicMaterial).color.copy(tint).lerp(fog, 0.12)
+      ;(palace.material as THREE.MeshBasicMaterial).color.copy(tint).lerp(fog, 0.1).lerp(FLOOD, 0.34 * night)
     },
   }
 }

@@ -116,7 +116,7 @@ function shuffledChoices(q: RoundQuestion): { choices: string[]; order: number[]
   return { choices: idx.map((i) => q.choices[i]), order: idx }
 }
 
-/** النجوم والعنوان حسب الإجابات الصحيحة. لو اتمسك قبل القلعة: نجمتين بالكتير ومن غير "قفلت" */
+/** النجوم والعنوان حسب الإجابات الصحيحة. لو اتمسك قبل قصر عابدين: نجمتين بالكتير ومن غير "قفلت" */
 function verdict(won: boolean, correct: number): { stars: number; crown: boolean; title: string } {
   if (!won) return correct >= 12 ? { stars: 2, crown: false, title: 'قربت يا بطل' } : { stars: 1, crown: false, title: 'اتمسكت.. ارجع ذاكر' }
   if (correct >= QUESTION_COUNT) return { stars: 3, crown: true, title: 'أسطورة التاريخ' }
@@ -135,6 +135,7 @@ export default function App() {
   const [reward, setReward] = useState<RewardKind | null>(null)
   const rewardTimer = useRef<number>(0)
   const [stageToast, setStageToast] = useState('')
+  const [gateToast, setGateToast] = useState(false)
   const [scenesOk, setScenesOk] = useState(false)
   const [introShown, setIntroShown] = useState(true)
   const [score, setScore] = useState(0)
@@ -186,6 +187,12 @@ export default function App() {
     const game = new Game(mount, {
       onHud: setHud,
       onSound: (kind) => audio.play(kind),
+      // القصة: الحكم اتنقل من القلعة لقصر عابدين، والمستر بيمشي نفس الطريق
+      onGate: () => {
+        audio.play('stage')
+        setGateToast(true)
+        window.setTimeout(() => setGateToast(false), 2800)
+      },
       onReward: (kind) => {
         audio.play('reward')
         setReward(kind)
@@ -486,7 +493,7 @@ export default function App() {
       })
   }, [ended, summary, hud.phase, hud.answered, hud.coins, acct])
 
-  // أزرار الكارت: أول مرة بعد ما يوصل القلعة تظهر شاشة التشويق قبل ما يكمل
+  // أزرار الكارت: أول مرة بعد ما يوصل قصر عابدين تظهر شاشة التشويق قبل ما يكمل
   const fromCard = useCallback(
     (action: () => void) => {
       if (summary?.won && !progress.teaserSeen()) {
@@ -538,7 +545,7 @@ export default function App() {
   }, [edgeOn])
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
 
-  // لقطة الوصول للقلعة: المستر يجري لوحده والشارع واقف، الألعاب النارية تبدأ وهو جاري، وبعدين صور الاحتفال
+  // لقطة الوصول لقصر عابدين: المستر يجري لوحده والشارع واقف، الألعاب النارية تبدأ وهو جاري، وبعدين صور الاحتفال
   // والحوار، والألعاب النارية تفضل ورا كارت الفوز
   const finishing = hud.phase === 'finish'
   const winScene = finishing && hud.finishT >= FINISH_CARDS_AT
@@ -604,7 +611,7 @@ export default function App() {
           <Fireworks />
           {winScene && (
             <>
-              <div className="win-title">🏰 وصلت القلعة!</div>
+              <div className="win-title">🏛️ وصلت قصر عابدين!</div>
               <img className="win-ali" src={roundUrl('win-ali')} alt="" />
               <img className="win-teacher" src={roundUrl('win-teacher')} alt="" />
               {winT >= 0.7 && winT < 2.9 && <div className="bubble bubble-win-ali">استنى.. نفسي اتقطع..</div>}
@@ -614,7 +621,8 @@ export default function App() {
         </div>
       )}
 
-      {stageToast && playing && <div className="reward-toast stage-toast">{stageToast}</div>}
+      {stageToast && playing && !gateToast && <div className="reward-toast stage-toast">{stageToast}</div>}
+      {gateToast && playing && <div className="reward-toast stage-toast">🏛️ من القلعة.. لقصر عابدين</div>}
 
       {playing && (hud.magnetLeft > 0 || hud.shieldLeft > 0) && (
         <div className="effects">
@@ -821,7 +829,7 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
             </span>
           ))}
         </div>
-        {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} للقلعة</div>}
+        {!s.won && remaining > 0 && <div className="castle-left">🏛️ فاضلك {questionsWord(remaining)} لقصر عابدين</div>}
         <div className="stats">
           {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
           <div>

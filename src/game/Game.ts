@@ -55,25 +55,29 @@ export interface StageTheme {
   tint: number
   hemi: number
   sun: number
+  /** السما: لون أعلاها، ولون السحاب في النور وفي الضل */
+  top: number
+  cloudLit: number
+  cloudShade: number
   /** وزن الليل: فوانيس ونجوم وقلعة ليلية */
   night: number
 }
 export const STAGES: StageTheme[] = [
   {
     name: 'الصبح', icon: '☀️', from: 0, speed: 1.15, gap: 14, mix: [0.24, 0.36, 0.25, 0.15], fullGap: 2,
-    sky: 0x8fd0ff, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
+    top: 0x2f74cf, cloudLit: 0xffffff, cloudShade: 0xa4b7d2, sky: 0x8cc6f5, fog: 0xf3dcae, ground: 0xb08a66, sidewalk: 0xcfae80, tint: 0xffffff, hemi: 1.5, sun: 1.6, night: 0,
   },
   {
     name: 'العصر', icon: '🌤️', from: 4, speed: 1.4, gap: 13, mix: [0.14, 0.3, 0.34, 0.22], fullGap: 1,
-    sky: 0x9cc6e6, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
+    top: 0x3a78bd, cloudLit: 0xfff4e0, cloudShade: 0xa3aec2, sky: 0x98c3e4, fog: 0xf0d0a0, ground: 0xb08660, sidewalk: 0xcca878, tint: 0xfff0da, hemi: 1.45, sun: 1.5, night: 0,
   },
   {
     name: 'المغرب', icon: '🌇', from: 8, speed: 1.65, gap: 14, mix: [0.06, 0.25, 0.41, 0.28], fullGap: 1,
-    sky: 0xf0a070, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
+    top: 0x5a5f98, cloudLit: 0xffbd88, cloudShade: 0x8d6278, sky: 0xefa27c, fog: 0xeeb088, ground: 0xa07a62, sidewalk: 0xc49a76, tint: 0xffcfa6, hemi: 1.3, sun: 1.25, night: 0.25,
   },
   {
     name: 'الليل', icon: '🌙', from: 14, speed: 1.9, gap: 15, mix: [0.03, 0.2, 0.43, 0.34], fullGap: 0,
-    sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
+    top: 0x070d24, cloudLit: 0x66779f, cloudShade: 0x182140, sky: 0x1c2848, fog: 0x2e3a5c, ground: 0x6a6a80, sidewalk: 0x8a8aa0, tint: 0x8a96c8, hemi: 0.95, sun: 0.55, night: 1,
   },
 ]
 export function stageOf(question: number): number {
@@ -101,6 +105,8 @@ export interface GameCallbacks {
   onHud(hud: Hud): void
   onQuestion(index: number): void
   onReward(kind: RewardKind): void
+  /** المستر عدّى من البوابة لعالم الوحدة التانية */
+  onGate?(): void
   /** مؤثرات صوتية للأحداث اللي جوه اللعبة نفسها */
   onSound?(kind: SoundKind): void
 }
@@ -118,7 +124,6 @@ const LANES = [-2, 0, 2]
 const WHITE = new THREE.Color(0xffffff)
 // لون الضباب اللي أسفل صورة القلعة النهارية بيتلاشى له
 const FOG_DAY = new THREE.Color(0xf3dcae)
-const MOON = new THREE.Color(0xdde6ff)
 // العوائق تظهر أبعد بنحو 3 ثوانٍ من السرعة الحالية (كانت 110): مسافة الظهور وكثافة الضباب وقبة السماء مرتبطة ببعضها
 const SPAWN_Z = -155
 const DESPAWN_Z = 14
@@ -291,35 +296,34 @@ function glowTexture(): THREE.CanvasTexture {
   return tex
 }
 
-// سحابة ركامية ناعمة: دوائر متدرجة متراكبة بقاعدة أعرض وأخف
-function cloudTexture(seed: number): THREE.CanvasTexture {
+// قمر بدر: قرص واضح عليه البقع الغامقة، وحواليه هالة خفيفة
+function moonTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
-  c.width = 512
-  c.height = 256
-  const ctx = c.getContext('2d')!
-  const rnd = (a: number): number => {
-    const s = Math.sin((a + seed * 13.1) * 78.233) * 43758.5453
-    return s - Math.floor(s)
+  c.width = c.height = 256
+  const g = c.getContext('2d')!
+  const halo = g.createRadialGradient(128, 128, 34, 128, 128, 128)
+  halo.addColorStop(0, 'rgba(190,206,255,0.5)')
+  halo.addColorStop(0.3, 'rgba(160,180,240,0.16)')
+  halo.addColorStop(1, 'rgba(150,170,230,0)')
+  g.fillStyle = halo
+  g.fillRect(0, 0, 256, 256)
+  g.beginPath()
+  g.arc(128, 128, 38, 0, Math.PI * 2)
+  g.clip()
+  const disc = g.createRadialGradient(118, 116, 4, 128, 128, 40)
+  disc.addColorStop(0, '#fffef6')
+  disc.addColorStop(0.8, '#ece9dc')
+  disc.addColorStop(1, '#c9c9cc')
+  g.fillStyle = disc
+  g.fillRect(80, 80, 96, 96)
+  for (const [x, y, r, a] of [[116, 112, 13, 0.2], [134, 108, 9, 0.17], [143, 121, 10, 0.18], [110, 130, 11, 0.13], [128, 146, 7, 0.12], [150, 138, 6, 0.1]]) {
+    const m = g.createRadialGradient(x, y, 0, x, y, r)
+    m.addColorStop(0, `rgba(120,124,140,${a * 1.6})`)
+    m.addColorStop(0.6, `rgba(120,124,140,${a})`)
+    m.addColorStop(1, 'rgba(120,124,140,0)')
+    g.fillStyle = m
+    g.fillRect(x - r, y - r, r * 2, r * 2)
   }
-  const puff = (x: number, y: number, r: number, a: number): void => {
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, `rgba(255,255,255,${a})`)
-    g.addColorStop(0.55, `rgba(255,255,255,${a * 0.55})`)
-    g.addColorStop(1, 'rgba(255,255,255,0)')
-    ctx.fillStyle = g
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  for (let i = 0; i < 16; i++) {
-    const t = i / 15
-    const x = 70 + t * 372 + (rnd(i) - 0.5) * 30
-    const bump = Math.sin(t * Math.PI)
-    const y = 150 - bump * (28 + rnd(i + 20) * 34)
-    puff(x, y, 34 + bump * 34 + rnd(i + 40) * 14, 0.85)
-  }
-  // قاعدة مسطحة بظل رمادي أزرق خفيف
-  for (let i = 0; i < 8; i++) puff(80 + i * 48, 168, 40, 0.55)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -514,8 +518,7 @@ export class Game {
   private introW = 1
   private skyGroup = new THREE.Group()
   private skyMat!: THREE.ShaderMaterial
-  private clouds: THREE.Sprite[] = []
-  private cloudMats: THREE.SpriteMaterial[] = []
+  private clouds!: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>
   private raf = 0
   private last = 0
   private resizeObserver: ResizeObserver
@@ -559,14 +562,14 @@ export class Game {
   private groundMat = new THREE.MeshLambertMaterial({ color: STAGES[0].ground })
   private sidewalkMat = new THREE.MeshLambertMaterial({ color: STAGES[0].sidewalk })
   // ألوان البيئة الحالية والمستهدفة: سماء، ضباب، أرض، رصيف، إضاءة العناصر
-  private envCurrent = [0, 1, 2, 3, 4].map(() => new THREE.Color())
-  private envTarget = [0, 1, 2, 3, 4].map(() => new THREE.Color())
+  private envCurrent = [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Color())
+  private envTarget = [0, 1, 2, 3, 4, 5, 6, 7].map(() => new THREE.Color())
   // قيم البيئة الرقمية الحالية والمستهدفة: شدة الإضاءة العامة، الشمس، وزن الليل
   private envNum = { hemi: STAGES[0].hemi, sun: STAGES[0].sun, night: 0 }
   private envNumTarget = { hemi: STAGES[0].hemi, sun: STAGES[0].sun, night: 0 }
   private hemiLight = new THREE.HemisphereLight(0xfff4dc, 0x9a7c5a, 1.5)
   private sunLight = new THREE.DirectionalLight(0xfff1cf, 1.6)
-  private sunSprite!: THREE.Sprite
+  private moon!: THREE.Sprite
   private stars!: THREE.Points
   private backdropNight: THREE.Mesh | null = null
   private lanterns: THREE.Object3D[] = []
@@ -821,7 +824,7 @@ export class Game {
   private setStage(index: number, instant: boolean): void {
     this.stageIndex = index
     const t = STAGES[index]
-    ;[t.sky, t.fog, t.ground, t.sidewalk, t.tint].forEach((c, i) => {
+    ;[t.sky, t.fog, t.ground, t.sidewalk, t.tint, t.top, t.cloudLit, t.cloudShade].forEach((c, i) => {
       this.envTarget[i].set(c)
       if (instant) this.envCurrent[i].copy(this.envTarget[i])
     })
@@ -894,46 +897,40 @@ export class Game {
       ;(this.stars.material as THREE.PointsMaterial).opacity = clamp01((night - 0.5) / 0.5)
       this.stars.visible = night > 0.5
     }
-    if (this.sunSprite) {
-      // الشمس تنزل وتحمرّ مع المغرب، وبالليل تبقى قمرًا صغيرًا فاتحًا
-      const sm = this.sunSprite.material as THREE.SpriteMaterial
-      const set = clamp01(night / 0.4)
-      const moon = clamp01((night - 0.4) / 0.6)
-      sm.color.setRGB(1, 1 - 0.35 * set, 1 - 0.6 * set).lerp(MOON, moon)
-      this.sunSprite.position.set(-45 + 15 * moon, 52 - 30 * set + 40 * moon, -128)
-      const s = 95 - 25 * set - 40 * moon
-      this.sunSprite.scale.set(s, s, 1)
-    }
     this.applySkyColors()
   }
 
   // ---------- السماء ----------
-  // قبة بتدرج لوني (أزرق عميق في الأعلى، لون السماء في الوسط، ولون الضباب عند الأفق ليذوب مع
-  // المباني البعيدة) + شمس بهالة + سحب ناعمة تتحرك ببطء. تتبع الكاميرا فلا يظهر لها منظور.
+  // قبة بتدرج لوني (أغمق فوق، ولون الضباب عند الأفق ليذوب مع المباني البعيدة) وفيها الشمس وهالتها،
+  // وفوقها قبة سحاب: صورة واحدة لسحاب محسوب بحجمه (src/dev/clouds.ts)، بتتلوّن حسب وقت اليوم وبتتحرك ببطء.
   private buildSky(): void {
+    const sun = { sunDir: { value: new THREE.Vector3(0, 0.4, -1) }, sunColor: { value: new THREE.Color(1, 1, 1) }, sunPower: { value: 1 } }
+    const horizon = { value: new THREE.Color(0xf3dcae) }
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: {
-        top: { value: new THREE.Color(0x3d86d8) },
-        mid: { value: new THREE.Color(0x8fd0ff) },
-        horizon: { value: new THREE.Color(0xf3dcae) },
-      },
+      uniforms: { top: { value: new THREE.Color(0x2f74cf) }, mid: { value: new THREE.Color(0x8cc6f5) }, horizon, ...sun },
       vertexShader: `
         varying vec3 vDir;
         void main() {
-          vDir = normalize(position);
+          vDir = position;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: `
         uniform vec3 top; uniform vec3 mid; uniform vec3 horizon;
+        uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunPower;
         varying vec3 vDir;
         void main() {
-          float h = clamp(vDir.y, 0.0, 1.0);
-          vec3 c = mix(horizon, mid, smoothstep(0.0, 0.16, h));
-          c = mix(c, top, smoothstep(0.1, 0.7, h));
-          gl_FragColor = vec4(c, 1.0);
+          vec3 d = normalize(vDir);
+          float h = clamp(d.y, 0.0, 1.0);
+          vec3 c = mix(horizon, mid, smoothstep(0.0, 0.2, h));
+          c = mix(c, top, smoothstep(0.12, 0.72, h));
+          // هالة الشمس بتخف كل ما نبعد عنها، والقرص نفسه صغير وواضح
+          float s = max(dot(d, sunDir), 0.0);
+          c += sunColor * sunPower * (0.1 * pow(s, 7.0) + 0.22 * pow(s, 50.0) + 0.45 * pow(s, 420.0));
+          c = mix(c, sunColor * 0.25 + 0.95, sunPower * smoothstep(0.9988, 0.9993, s));
+          gl_FragColor = vec4(min(c, vec3(1.0)), 1.0);
           #include <colorspace_fragment>
         }`,
     })
@@ -941,13 +938,61 @@ export class Game {
     dome.renderOrder = -10
     this.skyGroup.add(dome)
 
-    const sun = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: glowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true }),
+    // السحاب: من الأفق لحد 60 درجة. الصورة بتغطي النص اللي قدامنا، وبتتعكس ورانا
+    const map = loader.load('/assets/world/clouds.webp')
+    map.wrapS = THREE.MirroredRepeatWrapping
+    this.clouds = new THREE.Mesh(
+      new THREE.SphereGeometry(210, 48, 10, 0, Math.PI * 2, Math.PI / 6, Math.PI / 3),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        transparent: true,
+        fog: false,
+        uniforms: {
+          map: { value: map },
+          lit: { value: new THREE.Color(0xffffff) },
+          shade: { value: new THREE.Color(0xa4b7d2) },
+          opacity: { value: 1 },
+          horizon,
+          ...sun,
+        },
+        vertexShader: `
+          varying vec2 vUv2;
+          varying vec3 vDir;
+          void main() {
+            vUv2 = vec2(0.5 - (uv.x - 0.75) * 2.0, uv.y);
+            vDir = mat3(modelMatrix) * position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          uniform sampler2D map;
+          uniform vec3 lit; uniform vec3 shade; uniform vec3 horizon; uniform float opacity;
+          uniform vec3 sunDir; uniform vec3 sunColor; uniform float sunPower;
+          varying vec2 vUv2;
+          varying vec3 vDir;
+          void main() {
+            vec4 t = texture2D(map, vUv2);
+            float a = t.g * opacity;
+            if (a < 0.004) discard;
+            vec3 c = mix(shade, lit, smoothstep(0.2, 0.92, t.r));
+            // أطراف السحابة القريبة من الشمس بتنوّر
+            float s = max(dot(normalize(vDir), sunDir), 0.0);
+            c += sunColor * sunPower * pow(s, 14.0) * (0.5 - 0.38 * t.g);
+            c = mix(horizon, c, 0.25 + 0.75 * smoothstep(0.0, 0.3, vUv2.y));
+            gl_FragColor = vec4(min(c, vec3(1.0)), a);
+            #include <colorspace_fragment>
+          }`,
+      }),
     )
-    sun.position.set(-45, 52, -128)
-    sun.scale.set(95, 95, 1)
-    this.skyGroup.add(sun)
-    this.sunSprite = sun
+    this.clouds.renderOrder = -8
+    this.skyGroup.add(this.clouds)
+
+    this.moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTexture(), depthWrite: false, fog: false, transparent: true, opacity: 0 }))
+    this.moon.scale.set(40, 40, 1)
+    this.moon.position.set(-24, 63, -128)
+    this.moon.renderOrder = -8.5
+    this.moon.visible = false
+    this.skyGroup.add(this.moon)
 
     // نجوم الليل: نقاط ثابتة على نصف القبة العلوي، تظهر تدريجيًا مع الليل
     const starPos: number[] = []
@@ -968,51 +1013,34 @@ export class Game {
     this.stars.visible = false
     this.skyGroup.add(this.stars)
 
-    for (let v = 0; v < 3; v++) {
-      const mat = new THREE.SpriteMaterial({ map: cloudTexture(v + 1), depthWrite: false, fog: false, transparent: true, opacity: 0.92 })
-      this.cloudMats.push(mat)
-    }
-    const rnd = (a: number): number => {
-      const s = Math.sin(a * 91.7) * 43758.5453
-      return s - Math.floor(s)
-    }
-    for (let i = 0; i < 12; i++) {
-      const s = new THREE.Sprite(this.cloudMats[i % 3])
-      const size = 46 + rnd(i + 1) * 40
-      s.scale.set(size, size * 0.45, 1)
-      s.userData = { az: -1.35 + (i / 12) * 2.7, el: 0.13 + rnd(i + 7) * 0.42, speed: 0.004 + rnd(i + 3) * 0.006 }
-      this.skyGroup.add(s)
-      this.clouds.push(s)
-    }
     this.scene.add(this.skyGroup)
     this.applySkyColors()
   }
 
   private applySkyColors(): void {
     if (!this.skyMat) return
-    const [sky, fog] = this.envCurrent
+    const [sky, fog, , , , top, lit, shade] = this.envCurrent
+    const night = this.envNum.night
     const u = this.skyMat.uniforms
     ;(u.mid.value as THREE.Color).copy(sky)
+    ;(u.top.value as THREE.Color).copy(top)
     ;(u.horizon.value as THREE.Color).copy(fog)
-    const hsl = { h: 0, s: 0, l: 0 }
-    sky.getHSL(hsl)
-    const night = this.envNum.night
-    ;(u.top.value as THREE.Color).setHSL(hsl.h, Math.min(1, hsl.s * 1.15), Math.max(0.2 - 0.17 * night, hsl.l - 0.22))
-    // السحب تغمق مع الليل وتخف فلا تبان بيضا على سما ضلمة
-    for (const m of this.cloudMats) {
-      m.color.setRGB(1, 1, 1).lerp(fog, 0.3 + 0.5 * night)
-      m.opacity = 0.92 - 0.55 * night
-    }
+    // الشمس تنزل وتحمرّ مع المغرب وتغيب، وبعدها القمر يطلع
+    const set = clamp01(night / 0.4)
+    const moon = clamp01((night - 0.5) / 0.5)
+    ;(u.sunDir.value as THREE.Vector3).set(-0.34, 0.42 - 0.24 * set, -1).normalize()
+    ;(u.sunColor.value as THREE.Color).setRGB(1, 0.93 - 0.4 * set, 0.76 - 0.58 * set)
+    u.sunPower.value = 1 - clamp01((night - 0.25) / 0.35)
+    ;(this.moon.material as THREE.SpriteMaterial).opacity = moon
+    this.moon.visible = moon > 0.01
+    const c = this.clouds.material.uniforms
+    ;(c.lit.value as THREE.Color).copy(lit)
+    ;(c.shade.value as THREE.Color).copy(shade)
+    c.opacity.value = 1 - 0.06 * night
   }
 
   private driftClouds(dt: number): void {
-    const R = 138
-    for (const c of this.clouds) {
-      const d = c.userData as { az: number; el: number; speed: number }
-      d.az += d.speed * dt
-      if (d.az > 1.5) d.az = -1.5
-      c.position.set(R * Math.sin(d.az) * Math.cos(d.el), R * Math.sin(d.el), -R * Math.cos(d.az) * Math.cos(d.el))
-    }
+    this.clouds.rotation.y += dt * 0.0016
   }
 
   // سرعة الجري الكاملة الحالية (بدون أثر البداية البطيئة بعد سؤال أو وقوع)
@@ -1923,7 +1951,9 @@ export class Game {
         pickDetail(b)
       }
     if (this.gate && this.street === 'gate') {
+      const before = this.gate.position.z
       this.gate.position.z += dz
+      if (before < GATE_MIDDLE + 2 && this.gate.position.z >= GATE_MIDDLE + 2) this.cb.onGate?.()
       // عدّت الكاميرا والشارع القديم كله بقى ورا
       if (this.gate.position.z > 60) this.setStreet('new')
     }
