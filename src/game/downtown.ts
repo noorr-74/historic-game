@@ -10,7 +10,7 @@ export const BLOCK_START_Z = 42
 const VARIANTS = 3
 const DIR = '/assets/unit-2/'
 
-type MatKey = 'star' | 'sign' | 'leaf' | 'a' | 'b' | 'side' | 'iron' | 'kiosk' | 'road' | 'flag' | 'plain' | 'shadow'
+type MatKey = 'star' | 'sign' | 'leaf' | 'a' | 'b' | 'side' | 'iron' | 'kiosk' | 'road' | 'flag' | 'plain' | 'shadow' | 'spill'
 
 const loader = new THREE.TextureLoader()
 function texture(file: string, repeat = false): THREE.Texture {
@@ -54,23 +54,143 @@ function flagTexture(): THREE.CanvasTexture {
 }
 
 let mats: Record<MatKey, THREE.MeshBasicMaterial> | null = null
+
+// ---------- نور الشبابيك بالليل ----------
+// لكل واجهة خريطة نور صغيرة بنفس مقاس الصورة: مكان الإزاز اللي منوّر وقوته ولونه. النور بيظهر مع الليل بس،
+// وبيتضرب في الصورة نفسها، فالستاير والبراويز بتفضل باينة قدامه زي أوضة منوّرة بجد
+const nightLight = { value: 0 }
+type Lit = [x0: number, y0: number, x1: number, y1: number, power: number, color?: string]
+const WARM = '255,190,96'
+const AMBER = '255,158,66'
+const PALE = '255,220,160'
+
+function glowTexture(lit: Lit[], arched = false): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 768
+  const g = c.getContext('2d')!
+  g.scale(0.5, 0.5)
+  const path = (x0: number, y0: number, x1: number, y1: number): void => {
+    g.beginPath()
+    if (!arched || y0 > 1106) g.rect(x0, y0, x1 - x0, y1 - y0)
+    else {
+      const r = (x1 - x0) / 2
+      g.arc(x0 + r, y0 + r, r, Math.PI, 0)
+      g.lineTo(x1, y1)
+      g.lineTo(x0, y1)
+    }
+    g.fill()
+  }
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, 1024, 1536)
+  g.globalCompositeOperation = 'lighter'
+  for (const [x0, y0, x1, y1, power, color = WARM] of lit) {
+    // هالة خفيفة على البرواز والحيطة حوالين الشباك
+    const [cx, cy, r] = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * 0.95]
+    const halo = g.createRadialGradient(cx, cy, r * 0.3, cx, cy, r)
+    halo.addColorStop(0, `rgba(${color},${0.2 * power})`)
+    halo.addColorStop(1, `rgba(${color},0)`)
+    g.fillStyle = halo
+    g.fillRect(cx - r, cy - r, r * 2, r * 2)
+    g.fillStyle = `rgba(${color},${0.8 * power})`
+    path(x0, y0, x1, y1)
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  t.anisotropy = 4
+  return t
+}
+
+/** يضيف خريطة النور لخامة: النور بيتجمع فوق لون الليل، ومش بيتأثر بتلوين المرحلة */
+function litMaterial(m: THREE.MeshBasicMaterial, glow: THREE.Texture): THREE.MeshBasicMaterial {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.glowMap = { value: glow }
+    s.uniforms.nightLight = nightLight
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform sampler2D glowMap;\nuniform float nightLight;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 roomLight = texture2D( glowMap, vMapUv ).rgb * nightLight;
+        diffuseColor.rgb += roomLight * ( sampledDiffuseColor.rgb * 2.6 + 0.2 );`,
+      )
+  }
+  m.customProgramCacheKey = () => 'lit'
+  return m
+}
+
+/** إزاز اللمبات: لون نقطته متضروب في BULB، والخامة بتعرفه من كده وبتولّعه بالليل بدل ما يغمق (من غير خامة زيادة) */
+const BULB = 8
+function bulbMaterial(m: THREE.MeshBasicMaterial): THREE.MeshBasicMaterial {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.nightLight = nightLight
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float nightLight;').replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      if ( vColor.r > 3.0 ) diffuseColor.rgb = vColor.rgb / ${BULB.toFixed(1)} * mix( diffuse, vec3( 1.25, 1.12, 0.92 ), nightLight );`,
+    )
+  }
+  m.customProgramCacheKey = () => 'bulb'
+  return m
+}
+
+// بقعة نور دافية على الرصيف قدام المحلات
+function spillTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const g = c.getContext('2d')!
+  const r = g.createRadialGradient(64, 64, 4, 64, 64, 64)
+  r.addColorStop(0, 'rgba(255,176,84,1)')
+  r.addColorStop(0.5, 'rgba(255,160,70,0.42)')
+  r.addColorStop(1, 'rgba(255,150,60,0)')
+  g.fillStyle = r
+  g.fillRect(0, 0, 128, 128)
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
+// أنهي شبابيك منوّرة (من فوق لتحت، ومن الشمال لليمين). الباقي مطفي: ناس نايمة
+const windowsOf = (x0: number, y0: number, x1: number, y1: number, on: Array<[number, string?]>): Lit[] =>
+  on.flatMap(([power, color], i): Lit[] => {
+    const [dx, dy] = [[0, 341, 683][i % 3], [-737, -368, 0][Math.floor(i / 3)]]
+    return power ? [[x0 + dx, y0 + dy, x1 + dx, y1 + dy, power, color]] : []
+  })
+const GLOW_A = (): Lit[] => [
+  ...windowsOf(104, 824, 244, 1054, [[1], [0], [0.8, PALE], [0], [0.95, AMBER], [1], [0.85, AMBER], [1, PALE], [0]]),
+  [84, 1198, 330, 1420, 1],
+  [396, 1200, 628, 1420, 0.85],
+  [694, 1198, 940, 1420, 1],
+]
+const GLOW_B = (): Lit[] => [
+  ...windowsOf(104, 802, 244, 1054, [[0], [0.9, PALE], [0], [0.95], [0], [0.75, AMBER], [1, PALE], [0.8], [0]]),
+  [84, 1200, 366, 1452, 0.95],
+  [424, 1210, 600, 1420, 0.7, PALE],
+  [658, 1200, 940, 1452, 0.95],
+]
+const GLOW_SIDE = (): Lit[] => [
+  [708, 96, 836, 326, 0.95],
+  [190, 454, 322, 690, 0.8, AMBER],
+  [708, 822, 836, 1054, 0.9, PALE],
+]
 function materials(): Record<MatKey, THREE.MeshBasicMaterial> {
   if (mats) return mats
   const m = (p: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial =>
     new THREE.MeshBasicMaterial({ vertexColors: true, ...p })
   mats = {
-    a: m({ map: texture('building-a.webp', true) }),
-    b: m({ map: texture('building-b.webp', true) }),
-    side: m({ map: texture('building-side.webp', true) }),
+    a: litMaterial(m({ map: texture('building-a.webp', true) }), glowTexture(GLOW_A())),
+    b: litMaterial(m({ map: texture('building-b.webp', true) }), glowTexture(GLOW_B(), true)),
+    side: litMaterial(m({ map: texture('building-side.webp', true) }), glowTexture(GLOW_SIDE())),
     iron: m({ map: texture('iron-rail.webp', true), alphaTest: 0.35, side: THREE.DoubleSide }),
-    kiosk: m({ map: texture('kiosk.webp') }),
+    kiosk: litMaterial(m({ map: texture('kiosk.webp') }), glowTexture([[60, 40, 964, 1010, 0.55]])),
     road: m({ map: texture('ground-basalt.webp', true) }),
     flag: m({ map: flagTexture(), side: THREE.DoubleSide }),
     star: m({ map: starTexture() }),
     sign: m({ map: signTexture('الوحدة التانية') }),
     leaf: m({ map: leafTexture() }),
-    plain: m({ side: THREE.DoubleSide }),
+    plain: bulbMaterial(m({ side: THREE.DoubleSide })),
     shadow: m({ color: 0x1a0f08, transparent: true, depthWrite: false, opacity: 0.32 }),
+    spill: m({ map: spillTexture(), transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending, fog: false }),
   }
   return mats
 }
@@ -183,6 +303,7 @@ class Batch {
       geo.setIndex(b.idx)
       const mesh = new THREE.Mesh(geo, materials()[key])
       if (key === 'shadow') mesh.renderOrder = 1
+      if (key === 'spill') mesh.renderOrder = 2
       mesh.matrixAutoUpdate = false
       g.add(mesh)
     }
@@ -336,6 +457,11 @@ function wallShadow(b: Batch, x0: number, x1: number, top: number, h: number, z 
   }
 }
 
+/** نور المحل على الرصيف قدامه (بيظهر بالليل بس) */
+function shopSpill(b: Batch, w: number, z0 = -0.3, z1 = 3.6): void {
+  if (!low) b.quad('spill', [V(-w / 2, 0.035, z1), V(w / 2, 0.035, z1), V(w / 2, 0.035, z0), V(-w / 2, 0.035, z0)], [0, 0, 1, 0, 1, 1, 0, 1])
+}
+
 const STONE = 0xf0d9b4
 const STONE_B = 0xf2d6c4
 const IRON = 0x20201f
@@ -415,6 +541,7 @@ interface BuildingOptions {
 function building(b: Batch, key: 'a' | 'b', o: BuildingOptions): void {
   const [win, shop, stone] = key === 'a' ? [WINDOW_A, SHOP_A, STONE] : [WINDOW_B, SHOP_B, STONE_B]
   slice(b, key, shop, 1106, 1536, 0)
+  shopSpill(b, 9)
   for (let f = 0; f < o.floors; f++) {
     const shift = ROWS[2 - (f % 3)]
     slice(b, key, win, 737 + shift, 1106 + shift, GROUND_H + f * FLOOR_H, { shift })
@@ -492,6 +619,7 @@ function cornerTower(b: Batch, r: number, floors: number): void {
     for (let f = 0; f < floors; f++) slice(b, 'a', WINDOW_A, 737 + ROWS[2 - (f % 3)], 1106 + ROWS[2 - (f % 3)], GROUND_H + f * FLOOR_H, { shift: ROWS[2 - (f % 3)], ...part })
   }
   b.at = keep
+  shopSpill(b, 7, 0.4, 5.4)
   const H = GROUND_H + floors * FLOOR_H
   b.add(new THREE.CylinderGeometry(r - 0.45, r - 0.45, H, 12, 1, true), STONE, move(0, H / 2, 0))
   const seg = low ? 12 : 24
@@ -545,7 +673,7 @@ const LAMP_POST = new THREE.LatheGeometry(
 function lamp(b: Batch, x: number, z: number): void {
   groundShadow(b, x, z, 0.55, 0.55)
   b.add(LAMP_POST, 0x2b2a29, move(x, 0, z))
-  b.add(new THREE.CylinderGeometry(0.27, 0.16, 0.55, 6), 0xffe2a0, move(x, 3.9, z), { flat: 1.08 })
+  b.add(new THREE.CylinderGeometry(0.27, 0.16, 0.55, 6), 0xffe2a0, move(x, 3.9, z), { flat: BULB })
   if (!low) for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2
     b.box(0x2b2a29, 0.035, 0.58, 0.035, x + Math.sin(a) * 0.225, 3.9, z + Math.cos(a) * 0.225)
@@ -840,7 +968,8 @@ export interface Downtown {
   palace: THREE.Mesh
   /** أماكن لمبات عواميد النور جوه كل حتة، عشان هالة الليل */
   lampSpots: THREE.Vector3[][]
-  setTint(tint: THREE.Color, fog: THREE.Color): void
+  /** night: من 0 (نهار) لـ 1 (ليل)، بيولّع الشبابيك والمحلات */
+  setTint(tint: THREE.Color, fog: THREE.Color, night: number): void
 }
 
 const LAMPS: number[][] = [[-7.4, -21.5], [-1.2, -15.4], [-8, -22.4]]
@@ -890,8 +1019,12 @@ export function buildDowntown(): Downtown {
     blocks,
     palace,
     lampSpots,
-    setTint(tint, fog) {
-      for (const [k, m] of Object.entries(materials())) if (k !== 'shadow') m.color.copy(tint)
+    setTint(tint, fog, night) {
+      const all = materials()
+      for (const [k, m] of Object.entries(all)) if (k !== 'shadow' && k !== 'spill') m.color.copy(tint)
+      nightLight.value = THREE.MathUtils.clamp((night - 0.12) / 0.5, 0, 1)
+      all.spill.opacity = nightLight.value * 0.5
+      all.spill.visible = nightLight.value > 0.01
       ;(palace.material as THREE.MeshBasicMaterial).color.copy(tint).lerp(fog, 0.12)
     },
   }
@@ -1090,7 +1223,7 @@ export function buildGate(): THREE.Group {
     // الفانوس النحاس الكبير
     b.box(gold, 0.05, 0.8, 0.05, x, 8.1, 0.75)
     b.add(new THREE.ConeGeometry(0.5, 0.5, 8), gold, move(x, 7.6, 0.75))
-    b.add(new THREE.CylinderGeometry(0.52, 0.36, 1.1, 8), 0xffd777, move(x, 6.8, 0.75), { flat: 1.12 })
+    b.add(new THREE.CylinderGeometry(0.52, 0.36, 1.1, 8), 0xffd777, move(x, 6.8, 0.75), { flat: BULB })
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2
       b.box(gold, 0.06, 1.12, 0.06, x + Math.sin(a) * 0.46, 6.8, 0.75 + Math.cos(a) * 0.46)

@@ -861,7 +861,7 @@ export class Game {
     this.sunLight.color.setRGB(1, 0.95, 0.81).multiply(tint)
     // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
     for (const m of facadeMaterials.values()) m.color.copy(tint)
-    this.downtown?.setTint(tint, fog)
+    this.downtown?.setTint(tint, fog, night)
     if (this.street2Mats) {
       this.street2Mats.ground.color.copy(this.groundMat.color)
       this.street2Mats.walk.color.copy(this.sidewalkMat.color)
