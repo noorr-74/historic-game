@@ -9,3 +9,5 @@ design/proposals/models/teacher-head-out/
 design/proposals/models/*-head-hi.glb
 design/proposals/models/teacher-hand-out/
 .vercel/
+# أصول الموسيقى الكبيرة: على الجهاز بس
+design/audio/*.wav

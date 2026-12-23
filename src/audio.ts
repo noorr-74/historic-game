@@ -8,7 +8,8 @@ export type Sfx =
 
 const MUTE_KEY = 'hg.muted'
 // (اتعلّوا 17 ديسمبر: المستخدم ما كانش سامع؛ الـ compressor تحت بيمنع التشويش لو الأصوات اتجمعت)
-const MUSIC_VOL = 0.6
+// (0.95 من 23 ديسمبر: تراك المستخدم أهدى من القديم اللي كان على 0.6، فده بيوصّله لنفس العلوّ تقريبًا)
+const MUSIC_VOL = 0.95
 const SFX_VOL = 0.9
 
 let ctx: AudioContext | null = null
@@ -275,14 +276,16 @@ export function play(kind: Sfx): void {
 }
 
 // ---------- الموسيقى ----------
-// تراك واحد (design/audio/new sound.mp3): لفة 48 ثانية من 0:16.1 لـ 1:04.1 (24 مازورة؛ الأغنية بتعيد نفسها بالظبط عند 1:04.1).
+// تراك المستخدم «سباق عبر الزمن» كله: 80 ثانية = 48 مازورة على 144 ضربة في الدقيقة، وآخره بيكمّل في أوله بالظبط.
 // بيتكرر من غير أي فراغ (Web Audio، مش عنصر Audio عشان الـ MP3 بيعمل فراغ).
 // شاشة البداية: شغال من أول لمسة، وبيقف مع ضغطة ابدأ. العد 3-2-1 من غير موسيقى، وبعده صفارة، وبعدها يرجع من أوله لآخر الجولة.
 type Track = "menu" | "game"
-const LOOP = { url: "audio/music-loop.mp3", len: 48.0 }
+const LOOP = { url: "audio/music-main.mp3", len: 80.0 }
 const TRACKS: Record<Track, { url: string; len: number }> = { menu: LOOP, game: LOOP }
-// الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول: اللفة الحقيقية بتبدأ بعدهم (اتقاس بمطابقة الأصل)
-const LOOP_OFFSET = 1105 / 48000
+// الـ MP3 encoder بيزوّد 1105 عينة (على 48000 هرتز) في الأول، وبعدهم 5808 عينة من آخر التراك (الملف ملفوف من الطرفين،
+// فلو متصفح فكّه بفرق كام عينة التكرار يفضل نضيف). بنبدأ قبل أول ضربة بـ 21ms عشان خبطتها ما تتقطعش
+const LEAD_IN = 0.021
+const LOOP_OFFSET = (1105 + 5808) / 48000 - LEAD_IN
 const bufs: Partial<Record<Track, AudioBuffer>> = {}
 const loading: Partial<Record<Track, boolean>> = {}
 let wanted: Track | null = null
@@ -401,18 +404,18 @@ function dipMusic(t: number, seconds: number): void {
   musicBus.gain.setTargetAtTime(MUSIC_VOL * 0.4, t, 0.05)
   musicBus.gain.setTargetAtTime(MUSIC_VOL * musicTarget, t + seconds, 0.25)
 }
-/** الضربة الجاية في التراك (120 ضربة في الدقيقة واللفة بتبدأ على أول مازورة) */
-const BEAT = 0.5
+/** الضربة الجاية في التراك (144 ضربة في الدقيقة واللفة بتبدأ على أول مازورة) */
+const BEAT = 60 / 144
 function nextBeat(now: number): number {
   if (!current) return now
   if (now <= current.startAt) return current.startAt
   return current.startAt + Math.ceil((now + 0.03 - current.startAt) / BEAT) * BEAT
 }
 
-/** "واه واه واه وااااه" زي ترومبون حزين: على ضربات التراك، ونازلة لحد صول دييز (النغمة الأقوى في التراك) */
+/** "واه واه واه وااااه" زي ترومبون حزين: على ضربات التراك، ونازلة لحد لا (النغمة الأقوى في التراك) */
 function sadTrombone(out: AudioNode, t: number): void {
   const c = ctx!
-  const notes: Array<[number, number]> = [[246.94, 1], [233.08, 1], [220.0, 1], [207.65, 2.6]]
+  const notes: Array<[number, number]> = [[261.63, 1], [246.94, 1], [233.08, 1], [220.0, 2.6]]
   let at = t
   for (const [f, beats] of notes) {
     const dur = beats * BEAT
