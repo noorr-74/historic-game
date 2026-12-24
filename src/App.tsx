@@ -20,6 +20,7 @@ import { logError } from './errors'
 import { Fireworks } from './ui/Fireworks'
 import { CountUp } from './ui/CountUp'
 import { Shop } from './ui/Shop'
+import { Tutorial, TUTORIAL_QUESTION, tutorialAnswer } from './ui/Tutorial'
 
 const REWARD_TEXT: Record<RewardKind, string> = {
   magnet: 'مغناطيس! العملات جاية لك',
@@ -31,6 +32,8 @@ const ANSWER_SECONDS = 30
 // النقاط (100 للصح + لحد 50 على السرعة) بتتحسب على السيرفر: hg_answer في supabase/schema.sql
 // مدة ظهور صح/غلط على الزرار قبل ما الجري يكمل
 const FEEDBACK_MS = 750
+// في الديمو أطول شوية عشان الطالب يلحق يقرا
+const TUTORIAL_FEEDBACK_MS = 1500
 
 // صور المشاهد (بخلفية شفافة): لقطة البداية، ولقطة الإمساك القريبة
 const SCENE_FILES = ['teacher-intro', 'ali-intro']
@@ -71,7 +74,7 @@ function secondsWord(n: number): string {
 
 const INITIAL_HUD: Hud = {
   phase: 'ready', lives: MAX_LIVES, coins: 0, countdown: 3, magnetLeft: 0, shieldLeft: 0, loading: true,
-  stage: 0, answered: 0, catchT: -1, bumpT: -1, finishT: -1,
+  stage: 0, answered: 0, catchT: -1, bumpT: -1, finishT: -1, tutorial: null,
 }
 
 /** سؤال معروض: الاختيارات بترتيب ملخبط، و order[i] = رقم الاختيار i في ترتيبه الأصلي */
@@ -179,6 +182,8 @@ export default function App() {
   const answeringRef = useRef(false)
   const answersRef = useRef<Answer[]>([])
   const scoreRef = useRef(0)
+  // إحنا جوه الديمو (ref لنفس السبب): سؤاله ونقاطه ما بتروحش للسيرفر
+  const tutorialRef = useRef(false)
 
   useEffect(() => {
     const mount = mountRef.current
@@ -193,9 +198,9 @@ export default function App() {
         rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
       },
       onQuestion: (index) => {
-        const q = roundRef.current[index]
+        const q = tutorialRef.current ? TUTORIAL_QUESTION : roundRef.current[index]
         if (!q) return
-        backend.show(index)
+        if (!tutorialRef.current) backend.show(index)
         audio.play('question')
         const { choices, order } = shuffledChoices(q)
         const t = performance.now()
@@ -259,6 +264,7 @@ export default function App() {
     }
     // العد 3-2-1 من غير موسيقى
     audio.stopMusic()
+    tutorialRef.current = false
     roundRef.current = qs
     answersRef.current = []
     scoreRef.current = 0
@@ -281,17 +287,19 @@ export default function App() {
     answeringRef.current = true
     setPicked(pick)
     const seconds = Math.min(ANSWER_SECONDS, (performance.now() - s.shownAt) / 1000)
+    const choice = pick === null ? null : s.order[pick]
+    const inTutorial = tutorialRef.current
     // الصح بيتحدد على السيرفر
     let res: backend.AnswerResult
     try {
-      res = await backend.answer(s.index, pick === null ? null : s.order[pick])
+      res = inTutorial ? tutorialAnswer(choice, seconds) : await backend.answer(s.index, choice)
     } catch (e) {
       console.warn('answer failed', e)
       res = { ok: false, correct: -1, points: 0 }
     }
     const { ok, points } = res
     const right = res.correct >= 0 ? s.q.choices[res.correct] : null
-    answersRef.current[s.index] = { q: s.q, chosen: pick === null ? null : s.choices[pick], right, ok, points, seconds }
+    if (!inTutorial) answersRef.current[s.index] = { q: s.q, chosen: pick === null ? null : s.choices[pick], right, ok, points, seconds }
     if (ok) {
       scoreRef.current += points
       setScore(scoreRef.current)
@@ -304,7 +312,7 @@ export default function App() {
       setFeedback(null)
       setPicked(undefined)
       gameRef.current?.answerQuestion(ok)
-    }, FEEDBACK_MS)
+    }, inTutorial ? TUTORIAL_FEEDBACK_MS : FEEDBACK_MS)
   }, [])
 
   useEffect(() => {
@@ -394,7 +402,7 @@ export default function App() {
   // متاح وهو بيجري بس (مش وقت السؤال ولا العد ولا اللقطات). الرجوع بعدّ 3-2-1 عشان الطالب يلحق يركّز.
   const [paused, setPaused] = useState(false)
   const [resumeIn, setResumeIn] = useState(0)
-  const canPause = hud.phase === 'running' && !paused && screen === 'none'
+  const canPause = hud.phase === 'running' && !hud.tutorial && !paused && screen === 'none'
   const pause = useCallback(() => {
     gameRef.current?.setPaused(true)
     setPaused(true)
@@ -417,6 +425,35 @@ export default function App() {
     setScreen('none')
     gameRef.current?.toMenu()
   }, [])
+
+  // ---------- الديمو: أول ما الطالب الجديد يسجّل (أو من رابط آخره ?demo للتجربة) ----------
+  const [tutorialDue, setTutorialDue] = useState(
+    () => progress.tutorialPending() || new URLSearchParams(location.search).has('demo'),
+  )
+  useEffect(() => {
+    if (!tutorialDue || !acct || !onStart || hud.loading || starting) return
+    setTutorialDue(false)
+    tutorialRef.current = true
+    scoreRef.current = 0
+    setScore(0)
+    setShown(null)
+    setFeedback(null)
+    gameRef.current?.startTutorial()
+  }, [tutorialDue, acct, onStart, hud.loading, starting])
+  const skipTutorial = useCallback(() => {
+    progress.setTutorialPending(false)
+    tutorialRef.current = false
+    goHome()
+  }, [goHome])
+  // كارت النهاية: الموسيقى توطى زي كارت النتيجة، والديمو ما يرجعش تاني لو قفل الصفحة هنا
+  const tutorialDone = hud.tutorial?.lesson === 'done'
+  useEffect(() => {
+    if (!tutorialDone) return
+    progress.setTutorialPending(false)
+    audio.play('correct')
+    audio.musicLevel(0.35, 1.0)
+  }, [tutorialDone])
+
   const restartFromPause = useCallback(() => {
     setPaused(false)
     setResumeIn(0)
@@ -572,7 +609,7 @@ export default function App() {
       <div className="viewport" ref={mountRef} />
 
       {playing && (
-        <div className="hud">
+        <div className={'hud' + (hud.tutorial ? ' in-tut' : '')}>
           <div className="hud-item hud-lives">
             {Array.from({ length: Math.max(MAX_LIVES, hud.lives) }, (_, i) => (
               <span key={i} className={i < hud.lives ? '' : 'lost'}>
@@ -599,7 +636,7 @@ export default function App() {
 
       {scenesOk && hud.catchT >= 0.6 && <div className="catch-dim" />}
       {catchCard && <img key={catchCard.img} className="catch-card" src={sceneUrl(catchCard.img)} alt="" />}
-      {edgeOn && hud.bumpT >= 0.5 && hud.bumpT < 2.3 && (
+      {edgeOn && !hud.tutorial && hud.bumpT >= 0.5 && hud.bumpT < 2.3 && (
         <div key={'e' + edgeIdx} className="bubble bubble-edge">{EDGE_LINES[edgeIdx % EDGE_LINES.length]}</div>
       )}
 
@@ -638,7 +675,7 @@ export default function App() {
         </div>
       )}
 
-      {reward && playing && (
+      {reward && playing && !hud.tutorial && (
         <div className="reward-toast">
           {reward === 'magnet' && <img src={roundUrl('magnet-pickup')} alt="" />}
           {REWARD_TEXT[reward]}
@@ -670,6 +707,8 @@ export default function App() {
                   onClick={() => {
                     backend.logout()
                     setAcct(null)
+                    progress.setTutorialPending(false)
+                    setTutorialDue(false)
                   }}
                 >
                   مش أنت؟
@@ -689,7 +728,15 @@ export default function App() {
               </div>
             </>
           ) : (
-            <Login onDone={setAcct} />
+            <Login
+              onDone={(a, isNew) => {
+                if (isNew) {
+                  progress.setTutorialPending(true)
+                  setTutorialDue(true)
+                }
+                setAcct(a)
+              }}
+            />
           )}
           <p className="credits" dir="ltr">
             Developed by <b>Noorr</b> || <b>Belal</b>
@@ -768,6 +815,7 @@ export default function App() {
       {shown && (
         <div className="quiz-backdrop">
           <div className="quiz-card">
+            {hud.tutorial && <div className="quiz-demo">سؤال تجربة</div>}
             <div className="quiz-timer">{feedback ? '⏱' : `${num(secondsLeft)} ثانية`}</div>
             <h2>{shown.q.text}</h2>
             <div className="quiz-answers">
@@ -787,13 +835,26 @@ export default function App() {
                 )
               })}
             </div>
+            {hud.tutorial && !feedback && <div className="quiz-note">كل ما تجاوب أسرع، نقاطك تزيد</div>}
             {feedback && (
               <div className={'quiz-verdict ' + (feedback.ok ? 'right' : 'wrong')}>
                 {feedback.ok ? `صح! +${num(feedback.points)}` : feedback.pick === null ? 'الوقت خلص' : 'غلط'}
+                {hud.tutorial && !feedback.ok && <small>مفيش نقاط، بس مش هتخسر محاولة</small>}
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {hud.tutorial && (
+        <Tutorial
+          t={hud.tutorial}
+          name={acct?.name ?? ''}
+          quiz={!!shown}
+          starting={starting}
+          onSkip={skipTutorial}
+          onPlay={() => void startRound()}
+        />
       )}
     </div>
   )
@@ -1007,7 +1068,7 @@ function Board(props: { onBack(): void }) {
 
 // ---------- الدخول ----------
 // برقم الموبايل بس. لو الرقم جديد نسأله عن اسمه (اللي هيظهر في الترتيب).
-function Login(props: { onDone(a: Account): void }) {
+function Login(props: { onDone(a: Account, isNew: boolean): void }) {
   const [phone, setPhone] = useState('')
   const [name, setName] = useState('')
   const [icon, setIcon] = useState<string | null>(null)
@@ -1022,7 +1083,7 @@ function Login(props: { onDone(a: Account): void }) {
     setBusy(true)
     try {
       const a = await backend.login(p)
-      if (a) props.onDone(a)
+      if (a) props.onDone(a, false)
       else setStep('name')
     } catch (e) {
       console.warn('login failed', e)
@@ -1038,7 +1099,7 @@ function Login(props: { onDone(a: Account): void }) {
     setError('')
     setBusy(true)
     try {
-      props.onDone(await backend.register(p, n, icon))
+      props.onDone(await backend.register(p, n, icon), true)
     } catch (e) {
       console.warn('register failed', e)
       setError('النت فاصل.. جرّب تاني')
