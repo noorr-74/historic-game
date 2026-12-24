@@ -101,6 +101,25 @@ export function markTeaserSeen(): void {
   persist()
 }
 
+// ---------- الديمو ----------
+// الطالب لسه مسجّل ومشافش الديمو: بيتشال لما يخلّصه أو يتخطاه، فلو الصفحة اتقفلت في نصه يرجعله
+const TUTORIAL_KEY = 'hg.tutorial.v1'
+export function tutorialPending(): boolean {
+  try {
+    return localStorage.getItem(TUTORIAL_KEY) === 'pending'
+  } catch {
+    return false
+  }
+}
+export function setTutorialPending(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(TUTORIAL_KEY, 'pending')
+    else localStorage.removeItem(TUTORIAL_KEY)
+  } catch {
+    // تصفح خاص: الديمو يفضل للجلسة دي بس
+  }
+}
+
 // ---------- الترتيب ----------
 export interface Entry {
   name: string

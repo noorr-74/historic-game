@@ -536,3 +536,68 @@ body {
   color: #fff; opacity: 0.85; text-shadow: 0 1px 3px #000c;
 }
 .overlay .credits b { color: #f2b429; font-weight: 800; }
+
+/* ---------- الديمو (أول مرة بعد التسجيل) ---------- */
+.tut { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+/* الوقت واقف مستني الحركة */
+.tut-dim { position: absolute; inset: 0; background: #0005; animation: dim-in 0.2s ease-out both; }
+.tut-tip {
+  position: absolute; top: 88px; left: 14px; right: 14px; margin: 0 auto; max-width: 400px;
+  padding: 12px 16px 14px; text-align: center; color: #2a1d12; background: #fbf3de;
+  border: 3px solid #1d4f57; border-radius: 20px;
+  box-shadow: inset 0 0 0 4px #fbf3de, inset 0 0 0 5.5px #c9971f, 0 8px 24px #0009;
+  animation: bubble-pop 0.25s ease-out both;
+}
+.tut-title, .tut-sub, .tut-bravo, .tut-gifts, .tut-skip, .tut-end h2, .tut-end li, .tut-end .primary {
+  font-family: "Aref Ruqaa", "Segoe UI", Tahoma, sans-serif; font-weight: 700;
+}
+.tut-title { font-size: 32px; line-height: 1.35; color: #7a1f3d; }
+.tut-sub { font-size: 21px; line-height: 1.5; text-wrap: balance; }
+.tut-dots { display: flex; justify-content: center; gap: 7px; margin-top: 8px; }
+.tut-dots span { width: 9px; height: 9px; border-radius: 50%; background: #d9ccae; }
+.tut-dots .on { background: #f2b429; box-shadow: 0 0 0 1px #b07a10; }
+.tut-bravo {
+  position: absolute; top: 118px; left: 50%; translate: -50% 0; padding: 4px 26px;
+  font-size: 28px; line-height: 1.6; color: #fff; background: #2f8a4c; border: 2px solid #f6e7bd; border-radius: 999px;
+  box-shadow: 0 6px 18px #0008; white-space: nowrap; animation: bubble-pop 0.22s ease-out both;
+}
+.tut-gifts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; font-size: 15px; line-height: 1.4; }
+.tut-gifts div { display: flex; flex-direction: column; align-items: center; }
+.tut-gifts img, .tut-gifts i { width: 40px; height: 40px; font-size: 32px; line-height: 40px; font-style: normal; object-fit: contain; }
+.tut-gifts b { font-size: 19px; color: #1d4f57; }
+/* مكان زرار الإيقاف، لأن الديمو مفيهوش إيقاف */
+.tut-skip {
+  position: absolute; left: 10px; top: 6px; pointer-events: auto;
+  font-size: 20px; line-height: 1.3; padding: 5px 16px 7px; border-radius: 12px; border: 2px solid #f6e7bd;
+  background: #1d4f57; color: #fff; box-shadow: 0 3px 10px #0007;
+}
+.hud.in-tut { padding-left: 98px; }
+/* السهم والإيد: الإيد بتسحب عليه في الاتجاه المطلوب. تحت رجلين المستر عشان ما يغطّوش عليه ولا على العائق */
+.tut-swipe { position: absolute; left: 50%; top: 84%; width: 0; height: 0; }
+.tut-swipe svg { position: absolute; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.tut-arrow { width: 220px; height: 60px; left: -110px; top: -30px; filter: drop-shadow(0 3px 6px #0008); }
+.tut-hand { width: 64px; height: 78px; left: -31px; top: -6px; filter: drop-shadow(0 5px 8px #000a); }
+.tut-hand path { fill: #fff; stroke: #1d4f57; stroke-width: 4; }
+.tut-swipe.side .tut-hand { animation: tut-side 2.2s ease-in-out infinite; }
+.tut-swipe.right .tut-hand { --x: 78px; animation: tut-pull 1.5s ease-in-out infinite; }
+.tut-swipe.left .tut-hand { --x: -78px; animation: tut-pull 1.5s ease-in-out infinite; }
+.tut-swipe.up .tut-hand { --y: -52px; animation: tut-pull 1.5s ease-in-out infinite; }
+.tut-swipe.down .tut-hand { --y: 52px; animation: tut-pull 1.5s ease-in-out infinite; }
+.tut-swipe.up .tut-arrow, .tut-swipe.down .tut-arrow { scale: 0.72; }
+@keyframes tut-side { 0%, 100% { translate: 0 0; } 25% { translate: 78px 0; } 75% { translate: -78px 0; } }
+@keyframes tut-pull {
+  0% { opacity: 0; translate: calc(var(--x, 0px) * -1) calc(var(--y, 0px) * -1); scale: 1.15; }
+  18% { opacity: 1; translate: calc(var(--x, 0px) * -1) calc(var(--y, 0px) * -1); scale: 1; }
+  70% { opacity: 1; translate: var(--x, 0) var(--y, 0); scale: 1; }
+  100% { opacity: 0; translate: var(--x, 0) var(--y, 0); scale: 1.1; }
+}
+.quiz-demo { margin: -8px 0 4px; text-align: center; font-size: 15px; font-weight: 800; color: #7a1f3d; }
+.quiz-verdict small { display: block; font-size: 16px; font-weight: 800; text-wrap: balance; }
+.quiz-note { text-wrap: balance; margin-top: 12px; text-align: center; font-size: 17px; font-weight: 800; color: #1d4f57; }
+.tut-end { z-index: 4; }
+.tut-end h2 { font-size: 34px; line-height: 1.5; margin: 0 0 6px; }
+.tut-end ul { list-style: none; margin: 0 0 14px; padding: 0; text-align: start; }
+.tut-end li { display: flex; align-items: center; gap: 12px; padding: 8px 4px; font-size: 20px; line-height: 1.5; text-wrap: balance; border-top: 1px solid #e0d2b2; }
+.tut-end li:first-child { border-top: 0; }
+.tut-end li span { font-size: 28px; line-height: 1; flex: none; }
+.tut-end .primary:disabled { opacity: 0.6; }

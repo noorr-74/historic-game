@@ -4,6 +4,7 @@ import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from '.
 import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, GATE_MIDDLE, buildDowntown, buildGate, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
+import { ICON_LANE, MID_LANE, STOPS, Tutorial, TUTORIAL_SPEED, type Gesture, type TutorialHud } from './tutorial'
 
 // finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
 export type Phase = 'ready' | 'countdown' | 'running' | 'question' | 'stumble' | 'finish' | 'over' | 'complete'
@@ -28,6 +29,8 @@ export interface Hud {
   bumpT: number
   /** ثواني لقطة الوصول للقلعة (مقرّبة لعُشر الثانية) أو -1 خارجها */
   finishT: number
+  /** ديمو الطالب الجديد، أو null في الجولة العادية */
+  tutorial: TutorialHud | null
 }
 
 // ---------- الجولة: الوحدة الأولى ----------
@@ -568,6 +571,7 @@ export class Game {
   private coinCount = 0
   private countdown = 3
   private countdownT = 0
+  private tutorial: Tutorial | null = null
   private rowDistance = 0
   private quietRows = 0
   private look: { fez: string | null; trail: string | null } = { fez: null, trail: null }
@@ -777,6 +781,31 @@ export class Game {
     this.emit(true)
   }
 
+  /** الديمو: نفس الشارع، بس الحاجات فيه مرصوصة بترتيب الدروس (tutorial.ts) ومن غير عد 3-2-1 */
+  startTutorial(): void {
+    this.reset()
+    for (const o of this.obstacles) this.scene.remove(o.mesh)
+    for (const c of this.coinsList) this.scene.remove(c.mesh)
+    this.obstacles = []
+    this.coinsList = []
+    this.tutorial = new Tutorial()
+    this.speedMult = TUTORIAL_SPEED
+    this.addObstacle('cart', MID_LANE, STOPS.lanes.z)
+    this.addCoins(MID_LANE, STOPS.coins.z, 6)
+    for (let l = 0; l < 3; l++) {
+      this.addObstacle('crate', l, STOPS.jump.z)
+      this.addObstacle('barrier', l, STOPS.slide.z)
+    }
+    this.addQuestionIcon(0, ICON_LANE, STOPS.question.z)
+    this.paused = false
+    this.phase = 'running'
+    // محمد علي وراه من أول لحظة وبيزعق، زي خبطة الحافة
+    this.aliMode = 'chase'
+    this.aliT = 0
+    this.startBump(1, false)
+    this.emit(true)
+  }
+
   /**
    * نهاية السؤال المفتوح. النقاط تحسبها الواجهة (100 + لحد 50 على السرعة)؛ هنا المكافأة والمحاولات فقط.
    * الإجابة الخاطئة أو انتهاء المهلة لا تخصم محاولة: لا نقاط ولا مكافأة ويكمل الجري.
@@ -784,6 +813,16 @@ export class Game {
    */
   answerQuestion(correct: boolean): void {
     if (this.phase !== 'question') return
+    if (this.tutorial) {
+      // سؤال الديمو: الهدية بتظهر في كل الأحوال عشان الطالب يشوفها
+      this.tutorial.answered()
+      this.magnetT = MAGNET_SECONDS
+      this.cb.onReward('magnet')
+      this.phase = 'running'
+      this.speedFactor = 0.6
+      this.emit(true)
+      return
+    }
     this.answered += 1
     this.qClock = 0
     this.qDue = QUESTION_GAP
@@ -1084,6 +1123,7 @@ export class Game {
 
   // مضاعف السرعة المطلوب الآن: سرعة المرحلة، وتزيد شوية مع كل سؤال يتجاوب جوه نفس المرحلة
   private targetMult(): number {
+    if (this.tutorial) return TUTORIAL_SPEED
     const st = STAGES[this.stageIndex]
     return st.speed * (1 + SPEED_PER_QUESTION * Math.max(0, this.answered - st.from))
   }
@@ -1323,6 +1363,7 @@ export class Game {
   }
 
   private reset(): void {
+    this.tutorial = null
     for (const o of this.obstacles) this.scene.remove(o.mesh)
     for (const c of this.coinsList) this.scene.remove(c.mesh)
     for (const q of this.questionIcons) this.scene.remove(q.mesh)
@@ -1427,6 +1468,11 @@ export class Game {
     return this.phase === 'running' && !this.paused
   }
 
+  /** في الديمو: الحركة دي وقتها دلوقتي؟ (في الجولة العادية دايمًا أيوه) */
+  private allowed(g: Gesture): boolean {
+    return !this.tutorial || this.tutorial.allow(g, this.lane)
+  }
+
   // ---------- الإيقاف المؤقت ----------
   // اللعبة كلها بتتجمد مكانها (الشارع والمستر ومحمد علي والمؤقتات)، والصورة تفضل ظاهرة
   private paused = false
@@ -1435,7 +1481,7 @@ export class Game {
     this.jumpBuffer = 0
   }
   private moveLane(dir: number): void {
-    if (!this.canControl()) return
+    if (!this.canControl() || !this.allowed(dir < 0 ? 'left' : 'right')) return
     const next = this.lane + dir
     // محاولة الخروج من آخر مسار: يتعثر المدرس (بلا سقوط ولا خسارة محاولة) ويظهر محمد علي يجري خلفه ثم يتخلّف
     if (next < 0 || next > 2) {
@@ -1488,7 +1534,7 @@ export class Game {
     return this.bumpStagger && this.bumpT >= 0 && this.bumpT < BUMP_STAGGER ? Math.sin((Math.PI * this.bumpT) / BUMP_STAGGER) : 0
   }
   private jump(): void {
-    if (!this.canControl()) return
+    if (!this.canControl() || !this.allowed('up')) return
     if (this.y > this.ground + 0.01) {
       this.jumpBuffer = JUMP_BUFFER
       return
@@ -1499,7 +1545,7 @@ export class Game {
     this.cb.onSound?.('jump')
   }
   private slide(): void {
-    if (!this.canControl()) return
+    if (!this.canControl() || !this.allowed('down')) return
     this.jumpBuffer = 0
     if (this.slideT <= 0) this.cb.onSound?.('slide')
     if (this.y > this.ground + 0.01) this.vy = -16
@@ -1510,10 +1556,16 @@ export class Game {
   private frame = (now: number): void => {
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
-    if (!this.paused) this.update(dt)
+    if (!this.paused) this.step(dt)
     this.hideIntroModels()
     this.renderer.render(this.scene, this.camera)
     this.raf = requestAnimationFrame(this.frame)
+  }
+
+  // في الديمو الوقت كله بيقف ويرجع (الشارع والمستر ومحمد علي) لحد ما الطالب يعمل الحركة
+  private step(dt: number): void {
+    const settled = Math.abs(this.x - LANES[this.lane]) < 0.2
+    this.update(this.tutorial ? dt * this.tutorial.tick(dt, this.lane, settled) : dt)
   }
 
   // وضع صور المشاهد: لقطة البداية تعرضها الواجهة كصورة، فنخفي المجسمين خلفها ولا نقرّب الكاميرا
@@ -1608,7 +1660,7 @@ export class Game {
       if (this.magnetT > 0) this.magnetT = Math.max(0, this.magnetT - dt)
       if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt)
       this.runPhase += dt * (6 + speed * 0.45)
-      this.spawn(speed, dt)
+      if (!this.tutorial) this.spawn(speed, dt)
       this.collide()
     }
 
@@ -1620,6 +1672,7 @@ export class Game {
       this.updateStreets(dt)
       if (fading) this.applyEnv()
     }
+    this.tutorial?.moved(speed * dt)
     this.trail.update(
       dt,
       speed * dt,
@@ -2117,6 +2170,10 @@ export class Game {
       if (clash) this.scene.remove(o.mesh)
       return !clash
     })
+    this.addQuestionIcon(index, lane, z)
+  }
+
+  private addQuestionIcon(index: number, lane: number, z: number): void {
     const mesh = buildQuestionIcon()
     mesh.position.set(LANES[lane], 1.6, z)
     this.scene.add(mesh)
@@ -2328,13 +2385,16 @@ export class Game {
         this.questionIcons = this.questionIcons.filter((i) => i !== q)
         this.iconOut = false
         this.phase = 'question'
+        // عملات درس الهدية بتترص والكارت مغطي الشارع
+        if (this.tutorial) for (let k = 0; k < 16; k++) for (let l = 0; l < 3; l++) this.addCoins(l, -16 - k * 4.5 - l * 1.5, 1)
         this.cb.onQuestion(q.index)
         this.emit(true)
         return
       }
     }
 
-    if (this.invuln > 0) return
+    // في الديمو مفيش محاولات بتضيع
+    if (this.invuln > 0 || this.tutorial) return
     for (const o of this.obstacles) {
       const p = o.mesh.position
       if (Math.abs(p.x - this.x) > 1.0 || Math.abs(p.z) > o.depth / 2 + 0.3) continue
@@ -2378,6 +2438,7 @@ export class Game {
       catchT: this.phase === 'stumble' && this.catching ? Math.floor(this.stumbleT * 10) / 10 : -1,
       bumpT: this.bumpT >= 0 && this.aliMode === 'bump' ? Math.floor(this.bumpT * 10) / 10 : -1,
       finishT: this.phase === 'finish' ? Math.floor(this.finishT * 10) / 10 : -1,
+      tutorial: this.tutorial ? this.tutorial.hud() : null,
     }
     const key = JSON.stringify(hud)
     if (!force && key === this.lastHud) return
