@@ -2,6 +2,8 @@
 // المؤثرات قصيرة، والموسيقى لحن شرقي خفيف (مقام حجاز) على إيقاع مقسوم، بتسرع شوية مع كل مرحلة.
 // المتصفح ما يسمحش بالصوت غير بعد لمسة من المستخدم، فـ unlock() تتنادى من زرار ابدأ.
 
+import { logError } from './errors'
+
 export type Sfx =
   | 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump' | 'bell'
   | 'question' | 'correct' | 'wrong' | 'tick' | 'go' | 'reward' | 'stage' | 'win' | 'caught' | 'click'
@@ -28,53 +30,105 @@ function readMuted(): boolean {
   }
 }
 
+// ---------- تشغيل الصوت ----------
+// الأيفون ساعات بيرفض يشغّل الصوت (مكالمة شغالة، أو تطبيق تاني ماسك الصوت): "Failed to start the audio device".
+// اللعبة بتكمّل من غير صوت، ومع كل لمسة بنحاول تاني. ولو فضل رافض بنعمل مشغّل صوت جديد، لأن القديم
+// ساعات بيفضل واقف حتى بعد ما المكالمة تخلص. الأصوات اللي اتحمّلت بتشتغل عليه من غير تحميل تاني.
+let refused = 0
+let rebuilds = 0
+let wakeAt = -1e9
+let rebuiltAt = -1e9
+function wake(): void {
+  if (!ctx || ctx.state === 'running' || document.hidden) return
+  const c = ctx
+  wakeAt = performance.now()
+  c.resume().then(
+    () => {
+      if (c !== ctx) return
+      refused = 0
+      rebuilds = 0
+    },
+    (e: unknown) => {
+      // رفض مشغّل قديم اتقفل: مش مهم
+      if (c !== ctx) return
+      refused++
+      console.warn('audio resume refused', e)
+    },
+  )
+}
+function rebuildAudio(): void {
+  const old = ctx
+  rebuiltAt = performance.now()
+  refused = 0
+  rebuilds++
+  if (rebuilds === 3) logError('audio still refused')
+  if (!buildAudio()) return
+  current = null
+  musicOn = false
+  old?.close().catch(() => {
+    // مقفول أصلًا
+  })
+  applyMusic()
+}
+
 /** لازم تتنادى من جوه لمسة/ضغطة المستخدم (أول مرة بتعمل الـ AudioContext) */
 export function unlock(): void {
-  if (!ctx) {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    if (!AC) return
-    // الأيفون لما يكون على الصامت بيكتم Web Audio؛ ده بيخليه يتعامل معاه زي صوت فيديو/لعبة (Safari 16.4+)
-    const nav = navigator as unknown as { audioSession?: { type: string } }
-    if (nav.audioSession) {
-      try {
-        nav.audioSession.type = 'playback'
-      } catch {
-        // مش مدعوم: نكمل عادي
-      }
-    }
-    ctx = new AC()
-    master = ctx.createGain()
-    master.gain.value = muted ? 0 : 1
-    const comp = ctx.createDynamicsCompressor()
-    comp.threshold.value = -14
-    comp.ratio.value = 6
-    master.connect(comp).connect(ctx.destination)
-    if (import.meta.env.DEV) {
-      analyser = ctx.createAnalyser()
-      comp.connect(analyser)
-    }
-    // لو الصفحة رجعت بعد ما الطالب خرج منها، أو الصوت اتوقف لأي سبب: أي لمسة ترجّعه
-    sfxBus = ctx.createGain()
-    sfxBus.gain.value = SFX_VOL
-    sfxBus.connect(master)
-    musicBus = ctx.createGain()
-    musicBus.gain.value = MUSIC_VOL * musicTarget
-    musicBus.connect(master)
-    noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
-    const d = noiseBuf.getChannelData(0)
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
-    loadShout()
-    loadSamples()
-    loadMusic()
-  }
+  if (!ctx) buildAudio()
+  // اللمسة الواحدة بتنادي هنا كذا مرة، فالرفض لازم يتكرر في أكتر من لمسة
+  else if (refused >= 5 && performance.now() - rebuiltAt > 3000) rebuildAudio()
   // suspended أو interrupted (الأيفون بعد مكالمة مثلًا): أي لمسة ترجّعه
-  if (ctx.state !== 'running' && !document.hidden) void ctx.resume()
+  wake()
+}
+
+function buildAudio(): boolean {
+  const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+  if (!AC) return false
+  // الأيفون لما يكون على الصامت بيكتم Web Audio؛ ده بيخليه يتعامل معاه زي صوت فيديو/لعبة (Safari 16.4+)
+  const nav = navigator as unknown as { audioSession?: { type: string } }
+  if (nav.audioSession) {
+    try {
+      nav.audioSession.type = 'playback'
+    } catch {
+      // مش مدعوم: نكمل عادي
+    }
+  }
+  try {
+    ctx = new AC()
+  } catch (e) {
+    // الجهاز مش قادر يفتح صوت دلوقتي: اللعبة تشتغل من غيره ونحاول مع اللمسة الجاية
+    console.warn('no audio context', e)
+    return false
+  }
+  master = ctx.createGain()
+  master.gain.value = muted ? 0 : 1
+  const comp = ctx.createDynamicsCompressor()
+  comp.threshold.value = -14
+  comp.ratio.value = 6
+  master.connect(comp).connect(ctx.destination)
+  if (import.meta.env.DEV) {
+    analyser = ctx.createAnalyser()
+    comp.connect(analyser)
+  }
+  sfxBus = ctx.createGain()
+  sfxBus.gain.value = SFX_VOL
+  sfxBus.connect(master)
+  musicBus = ctx.createGain()
+  musicBus.gain.value = MUSIC_VOL * musicTarget
+  musicBus.connect(master)
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+  const d = noiseBuf.getChannelData(0)
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+  if (!shoutBuf) loadShout()
+  loadSamples()
+  loadMusic()
+  return true
 }
 
 // أداة فحص في وضع التطوير بس
 if (import.meta.env.DEV) {
   ;(window as unknown as { __audio: object }).__audio = {
     state: () => ctx?.state ?? 'none',
+    ctx: () => ctx,
     music: () => musicOn,
     muted: () => muted,
     gain: () => (ctx ? master.gain.value : -1),
@@ -168,6 +222,7 @@ const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav", whistle: "aud
 const samples: Partial<Record<keyof typeof SAMPLE_FILES, AudioBuffer>> = {}
 function loadSamples(): void {
   for (const [k, file] of Object.entries(SAMPLE_FILES) as [keyof typeof SAMPLE_FILES, string][]) {
+    if (samples[k]) continue
     fetch(import.meta.env.BASE_URL + file)
       .then((r) => r.arrayBuffer())
       .then((ab) => ctx!.decodeAudioData(ab))
@@ -191,6 +246,8 @@ let lastCoin = 0
 
 export function play(kind: Sfx): void {
   if (!ctx || muted) return
+  // الصوت واقف: ما نرصّش أصوات ورا بعض، كانت هتطلع كلها مرة واحدة أول ما يرجع (إلا لو لسه بيقوم من اللمسة دي)
+  if (ctx.state !== 'running' && performance.now() - wakeAt > 400) return
   const t = ctx.currentTime
   const o = sfxBus
   switch (kind) {
@@ -353,8 +410,10 @@ function want(t: Track | null, delay = 0): void {
 // الطالب خرج من الصفحة (رسالة، تطبيق تاني): كل الأصوات بتقف، وبترجع لما يرجع
 document.addEventListener("visibilitychange", () => {
   if (!ctx) return
-  if (document.hidden) void ctx.suspend()
-  else void ctx.resume()
+  if (document.hidden) ctx.suspend().catch(() => {
+    // واقف أصلًا
+  })
+  else wake()
 })
 // المتصفح ما بيسمحش بالصوت غير بعد لمسة: أول لمسة أو زرار في أي حتة يشغّل الموسيقى المطلوبة.
 // على الموبايل اللمسة بتتحسب «إذن بالصوت» لما الصباع يترفع (pointerup/touchend/click) مش أول ما يلمس

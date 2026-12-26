@@ -47,10 +47,5 @@ export function installErrorLogging(): void {
     if (/Failed to fetch|NetworkError|Load failed|aborted/i.test(msg)) return
     logError('promise: ' + msg, (r?.stack ?? '').split('\n')[1]?.trim() ?? '')
   })
-  // كارت الشاشة فقد السياق (بيحصل على الموبايلات الضعيفة أو لما الذاكرة تخلص): مهم نعرفه
-  document.addEventListener(
-    'webglcontextlost',
-    () => logError('webgl context lost', `${innerWidth}x${innerHeight}@${devicePixelRatio}`),
-    true,
-  )
+  // وقفة الرسومات (webgl) بتتسجل من Game.ts، عشان نعرف رجعت لوحدها ولا لأ
 }

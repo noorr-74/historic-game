@@ -109,6 +109,8 @@ export interface GameCallbacks {
   onReward(kind: RewardKind): void
   /** مؤثرات صوتية للأحداث اللي جوه اللعبة نفسها */
   onSound?(kind: SoundKind): void
+  /** كارت الشاشة: lost = الصورة وقفت واللعبة متجمدة، back = رجعت، stuck = حاولنا كذا مرة وما رجعتش */
+  onGraphics?(state: 'lost' | 'back' | 'stuck'): void
 }
 export type SoundKind = 'coin' | 'jump' | 'slide' | 'hit' | 'shieldBreak' | 'bump' | 'bell'
 
@@ -627,11 +629,9 @@ export class Game {
   private touchStart: { id: number; x: number; y: number; fired: boolean } | null = null
 
   constructor(private container: HTMLElement, private cb: GameCallbacks) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    this.renderer.domElement.style.display = 'block'
-    this.renderer.domElement.style.touchAction = 'none'
+    this.renderer = this.makeRenderer()
     container.appendChild(this.renderer.domElement)
+    window.addEventListener('pagehide', this.onPageHide)
 
     this.scene.background = new THREE.Color(0x8fd0ff)
     this.scene.fog = new THREE.Fog(0xf3dcae, 60, 175)
@@ -731,8 +731,122 @@ export class Game {
     this.raf = requestAnimationFrame(this.frame)
   }
 
+  // ---------- رجوع الصورة لو الموبايل سحب كارت الشاشة ----------
+  // الموبايل ساعات بيسحب كارت الشاشة من الصفحة (الذاكرة اتملت، أو الطالب راح لتطبيق تاني). اللعبة بتتجمد
+  // لحد ما الصورة ترجع: المتصفح بيرجّعها لوحده غالبًا، ولو اتأخر بنعمل واحدة جديدة مكانها (كل الصور
+  // والمجسمات لسه في الذاكرة العادية، فمفيش تحميل من النت ولا الجولة بتضيع).
+  private lost = false
+  private lostTimer = 0
+  private lostInfo = { at: 0, phase: 'ready' as Phase, seen: false }
+  /** كام مرة الصورة وقفت والطالب فاتح اللعبة: من التانية بنخفف دقة الرسم على الجهاز ده */
+  private lostCount = 0
+
+  private makeRenderer(): THREE.WebGLRenderer {
+    // على الموبايل كارت واحد، و high-performance بتخلي المتصفح يسحبه أسرع لما الطالب يخرج من الصفحة
+    const touch = window.matchMedia?.('(pointer: coarse)').matches
+    const r = new THREE.WebGLRenderer({ antialias: this.lostCount < 2, powerPreference: touch ? 'default' : 'high-performance' })
+    r.setPixelRatio(this.pixelRatio())
+    r.domElement.style.display = 'block'
+    r.domElement.style.touchAction = 'none'
+    r.domElement.addEventListener('webglcontextlost', this.onLost)
+    r.domElement.addEventListener('webglcontextrestored', this.onRestored)
+    return r
+  }
+  private pixelRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, this.lostCount < 2 ? 2 : 1.5)
+  }
+  private dropRenderer(): void {
+    const el = this.renderer.domElement
+    el.removeEventListener('webglcontextlost', this.onLost)
+    el.removeEventListener('webglcontextrestored', this.onRestored)
+    this.renderer.dispose()
+    el.remove()
+  }
+
+  private onLost = (e: Event): void => {
+    // من غير preventDefault المتصفح ما بيرجّعش الصورة
+    e.preventDefault()
+    if (this.lost || this.disposed) return
+    this.lost = true
+    this.lostInfo = { at: performance.now(), phase: this.phase, seen: !document.hidden }
+    if (this.lostInfo.seen) this.lostCount++
+    this.cb.onGraphics?.('lost')
+    // الوقت بيتحسب والصفحة ظاهرة بس: وهي مخفية المتصفح مش هيدّينا كارت الشاشة أصلًا
+    const STEP = 250
+    let next = 1500
+    let waited = 0
+    let tries = 0
+    window.clearInterval(this.lostTimer)
+    this.lostTimer = window.setInterval(() => {
+      if (document.hidden) return
+      waited += STEP
+      if (waited < next) return
+      tries++
+      next = waited + (tries < 4 ? 1500 : 4000)
+      if (this.rebuildRenderer()) this.graphicsBack('rebuilt')
+      else if (tries === 4) {
+        this.logLost()
+        this.cb.onGraphics?.('stuck')
+      }
+    }, STEP)
+  }
+
+  private onRestored = (): void => {
+    if (!this.lost || this.disposed) return
+    this.renderer.setPixelRatio(this.pixelRatio())
+    this.graphicsBack('restored')
+  }
+
+  private rebuildRenderer(): boolean {
+    let r: THREE.WebGLRenderer
+    try {
+      r = this.makeRenderer()
+    } catch (e) {
+      console.warn('new renderer failed', e)
+      return false
+    }
+    this.dropRenderer()
+    this.renderer = r
+    this.container.appendChild(r.domElement)
+    return true
+  }
+
+  private graphicsBack(how: string): void {
+    window.clearInterval(this.lostTimer)
+    this.resize()
+    // أول رسمة بترفع كل الصور لكارت الشاشة وبتاخد وقت: تخلص قبل ما الجري يكمّل
+    this.renderer.render(this.scene, this.camera)
+    // كارت الشاشة ممكن يتسحب تاني وإحنا بنرسم: نستنى الحدث الجاي
+    if (this.renderer.getContext().isContextLost()) {
+      this.lost = false
+      return
+    }
+    this.lost = false
+    this.last = performance.now()
+    const { at, phase, seen } = this.lostInfo
+    // لو حصل والطالب برّه اللعبة ما شافش حاجة، فمش عطل
+    if (seen) logError('webgl recovered', `${phase} ${how} ${((this.last - at) / 1000).toFixed(1)}s ${this.screenInfo()}`)
+    this.cb.onGraphics?.('back')
+  }
+
+  private screenInfo(): string {
+    return `${innerWidth}x${innerHeight}@${devicePixelRatio}`
+  }
+  private lostLogged = false
+  private logLost(): void {
+    if (this.lostLogged) return
+    this.lostLogged = true
+    logError('webgl context lost', `${this.lostInfo.phase} ${this.screenInfo()}`)
+  }
+  // الطالب قفل اللعبة والصورة لسه واقفة: ده عطل لازم نعرفه
+  private onPageHide = (): void => {
+    if (this.lost && this.lostInfo.seen) this.logLost()
+  }
+
   dispose(): void {
     this.disposed = true
+    window.clearInterval(this.lostTimer)
+    window.removeEventListener('pagehide', this.onPageHide)
     cancelAnimationFrame(this.raf)
     this.resizeObserver.disconnect()
     this.container.removeEventListener('pointerdown', this.onPointerDown)
@@ -740,8 +854,7 @@ export class Game {
     this.container.removeEventListener('pointerup', this.onPointerEnd)
     this.container.removeEventListener('pointercancel', this.onPointerEnd)
     window.removeEventListener('keydown', this.onKey)
-    this.renderer.dispose()
-    this.renderer.domElement.remove()
+    this.dropRenderer()
   }
 
   /** الرجوع لشاشة البداية (من كارت النتيجة أو من الإيقاف) */
@@ -1422,9 +1535,11 @@ export class Game {
   private frame = (now: number): void => {
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
-    if (!this.paused) this.step(dt)
-    this.hideIntroModels()
-    this.renderer.render(this.scene, this.camera)
+    if (!this.lost) {
+      if (!this.paused) this.step(dt)
+      this.hideIntroModels()
+      this.renderer.render(this.scene, this.camera)
+    }
     this.raf = requestAnimationFrame(this.frame)
   }
 

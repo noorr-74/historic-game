@@ -331,10 +331,17 @@ function Lessons(props: { rows: LessonRow[] }) {
 // رسايل الأخطاء اللي اللعبة بتسجلها (src/errors.ts) بكلام مفهوم: العنوان، وإيه اللي الطالب شافه، ووقت الحل
 // (لما نحل عطل نكتب وقت الحل هنا). رقم نسخة اللعبة هو وقت بنائها، فلو العطل ظهر في نسخة أحدث من الحل يبقى رجع.
 const LOAD_FIX = '2026-12-22T22:06:00Z'
+// حل وقفة الرسومات ورفض الصوت على الأيفون
+const GFX_AUDIO_FIX = '2026-12-26T21:59:00Z'
+/** مش عطل محتاج حل: اللعبة بتتصرف فيه لوحدها */
+const SELF_HEALED = 'self'
 const ERROR_KINDS: [RegExp, string, string, string?][] = [
   [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
   [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
-  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. الحل إن الطالب يقفل اللعبة ويفتحها تاني.'],
+  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. اللعبة بقت توقف الجري وترجّع الصورة لوحدها، ولو ما رجعتش بتطلب من الطالب يفتحها تاني.', GFX_AUDIO_FIX],
+  [/^webgl recovered/, 'الرسومات وقفت لحظة ورجعت', 'اللعبة وقّفت الجري ورجّعت الصورة لوحدها، والطالب كمّل من مكانه.', SELF_HEALED],
+  [/Failed to start the audio device/, 'الصوت ما اشتغلش على الآيفون', 'الآيفون بيرفض الصوت لو فيه مكالمة أو تطبيق تاني شغال. اللعبة نفسها كانت شغالة، وبقت تحاول تشغّل الصوت مع كل لمسة.', GFX_AUDIO_FIX],
+  [/^audio still refused/, 'الموبايل فضل رافض يشغّل الصوت', 'غالبًا فيه مكالمة أو تطبيق تاني ماسك الصوت. الطالب لعب عادي من غير صوت.'],
   [/^finish rejected/, 'نتيجة جولة ما اتحفظتش', 'السيرفر رفض نتيجة الجولة، فنقاطها ممكن ما تكونش اتحسبت.'],
 ]
 
@@ -377,7 +384,7 @@ function groupErrors(rows: ErrorRow[]): ErrorGroup[] {
   // اللي لسه ما اتحلش الأول
   return [...groups.values()].sort((a, b) => Number(isFixed(a)) - Number(isFixed(b)) || b.n - a.n)
 }
-const isFixed = (g: ErrorGroup): boolean => !!g.fixedAt && g.built < Date.parse(g.fixedAt)
+const isFixed = (g: ErrorGroup): boolean => g.fixedAt === SELF_HEALED || (!!g.fixedAt && g.built < Date.parse(g.fixedAt))
 
 function TechErrors(props: { rows: ErrorRow[] }) {
   const groups = groupErrors(props.rows)
@@ -394,7 +401,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
                 <strong>
                   {g.title}{' '}
                   {isFixed(g) ? (
-                    <span className="t-tag t-tag-good">اتحل</span>
+                    <span className="t-tag t-tag-good">{g.fixedAt === SELF_HEALED ? 'رجعت لوحدها' : 'اتحل'}</span>
                   ) : (
                     <span className="t-tag t-tag-bad">{g.fixedAt ? 'رجع بعد الحل' : 'لسه ما اتحلش'}</span>
                   )}
@@ -402,7 +409,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
                 <b className="t-wrong">{g.n === 1 ? 'مرة واحدة' : g.n === 2 ? 'مرتين' : `${num(g.n)} ${g.n <= 10 ? 'مرات' : 'مرة'}`}</b>
               </div>
               <p>{g.hint}</p>
-              {isFixed(g) && <p className="t-fixed">اتحل يوم {fmtDate(g.fixedAt!)}، وما ظهرش تاني من بعدها.</p>}
+              {isFixed(g) && g.fixedAt !== SELF_HEALED && <p className="t-fixed">اتحل يوم {fmtDate(g.fixedAt!)}، وما ظهرش تاني من بعدها.</p>}
               <small>
                 آخر مرة {fmtDate(g.last)}
                 {g.android > 0 && ` • أندرويد ${num(g.android)}`}
