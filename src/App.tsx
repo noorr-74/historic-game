@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   FINISH_CARDS_AT,
   FIREWORKS_AT,
@@ -198,6 +198,7 @@ export default function App() {
         setGateToast(true)
         window.setTimeout(() => setGateToast(false), 2800)
       },
+      onGraphics: setGfx,
       onReward: (kind) => {
         audio.play('reward')
         setReward(kind)
@@ -409,6 +410,26 @@ export default function App() {
   // متاح وهو بيجري بس (مش وقت السؤال ولا العد ولا اللقطات). الرجوع بعدّ 3-2-1 عشان الطالب يلحق يركّز.
   const [paused, setPaused] = useState(false)
   const [resumeIn, setResumeIn] = useState(0)
+  // الصورة وقفت (الموبايل سحب كارت الشاشة): اللعبة متجمدة لحد ما ترجع، وبعدها عدّ 3-2-1 لو كان بيجري
+  const [gfx, setGfx] = useState<'lost' | 'back' | 'stuck'>('back')
+  const resumeAfterGfx = useRef(false)
+  // Layout: عشان شاشة الإيقاف ما تلمعش لحظة قبل العد
+  useLayoutEffect(() => {
+    if (gfx === 'lost') {
+      const alreadyPaused = paused && resumeIn === 0
+      if (hud.phase !== 'running' || hud.tutorial || alreadyPaused) return
+      resumeAfterGfx.current = true
+      gameRef.current?.setPaused(true)
+      setPaused(true)
+      setResumeIn(0)
+      audio.musicLevel(0.15)
+    } else if (gfx === 'back' && resumeAfterGfx.current) {
+      resumeAfterGfx.current = false
+      // لو هو برّه الصفحة دلوقتي: تفضل شاشة الإيقاف لحد ما يرجع ويدوس كمّل
+      if (!document.hidden) setResumeIn(3)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gfx, hud.phase])
   const canPause = hud.phase === 'running' && !hud.tutorial && !paused && screen === 'none'
   const pause = useCallback(() => {
     gameRef.current?.setPaused(true)
@@ -795,7 +816,23 @@ export default function App() {
         </button>
       )}
 
-      {paused && resumeIn === 0 && (
+      {gfx !== 'back' && (playing || finishing) && !shown && (
+        <div className="overlay pause-screen" onPointerDown={(e) => e.stopPropagation()}>
+          {gfx === 'lost' ? (
+            <>
+              <h2>ثانية واحدة..</h2>
+              <p>بنرجّع الصورة، وهتكمّل من مكانك</p>
+            </>
+          ) : (
+            <>
+              <h2>الصورة ما رجعتش</h2>
+              <p>موبايلك محتاج يفتح اللعبة من الأول. الجولة دي مش هتتحسب.</p>
+              <button onClick={() => location.reload()}>افتح اللعبة تاني</button>
+            </>
+          )}
+        </div>
+      )}
+      {paused && resumeIn === 0 && gfx === 'back' && (
         <div className="overlay pause-screen" onPointerDown={(e) => e.stopPropagation()}>
           <h2>⏸ اللعبة واقفة</h2>
           <div className="pause-info">

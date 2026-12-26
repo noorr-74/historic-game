@@ -213,6 +213,7 @@ body {
 }
 .overlay.pause-screen { z-index: 6; background: #000b; gap: 14px; }
 .pause-screen h2 { margin: 0 0 4px; font-size: 30px; }
+.overlay.pause-screen p { max-width: 300px; line-height: 1.6; text-wrap: balance; }
 .pause-info {
   display: flex; flex-direction: column; gap: 6px; font-size: 18px; font-weight: 700;
   background: #fff1; border: 1px solid #f6e7bd55; border-radius: 14px; padding: 12px 22px;
