@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { withRetry } from './retry'
 import { unpackCharacter } from './characterPack'
+import { texUrl, track } from './graphics'
 
 // كل ملفات الشخصية بتبدأ تتحمّل مع بعض من أول لحظة، بدل ما الرأس تستنى الجسم والصور تستنى الرأس.
 // كل خطوة بعد كده بتاخد ملفها الجاهز (أو بتحمّله لو ما كانش بدأ).
@@ -19,7 +20,10 @@ function take<T>(url: string, load: () => Promise<T>): Promise<T> {
   return p ?? withRetry(load)
 }
 const loadGltf = (url: string) => () => new GLTFLoader().loadAsync(url)
-const loadTexture = (url: string) => () => new THREE.TextureLoader().loadAsync(url)
+const loadTexture = (url: string) => async (): Promise<THREE.Texture> => {
+  const file = texUrl(url)
+  return track(await new THREE.TextureLoader().loadAsync(file), file)
+}
 /** جسم الشخصية: الصيغة الخفيفة (.bin) في اللعبة، أو FBX في أدوات التطوير */
 const loadBody = (url: string) => async (): Promise<THREE.Group> => {
   if (/\.fbx$/i.test(url)) return (await fbxLoader()).loadAsync(url)

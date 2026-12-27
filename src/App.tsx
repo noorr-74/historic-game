@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { WebGLRenderer } from 'three'
 import {
   FINISH_CARDS_AT,
   FIREWORKS_AT,
@@ -9,6 +10,7 @@ import {
   type Hud,
   type RewardKind,
 } from './game/Game'
+import { noWebgl, openRenderer, refusalReason } from './game/graphics'
 import { UNIT } from './content/questions'
 import { ICONS, iconUrl, isIcon } from './content/icons'
 import * as progress from './progress'
@@ -18,6 +20,7 @@ import * as audio from './audio'
 import { reloadIfNewer } from './update'
 import { logError } from './errors'
 import { Fireworks } from './ui/Fireworks'
+import { NoGraphics } from './ui/crash'
 import { CountUp } from './ui/CountUp'
 import { Shop } from './ui/Shop'
 import { Tutorial, TUTORIAL_QUESTION, tutorialAnswer } from './ui/Tutorial'
@@ -130,6 +133,8 @@ function verdict(won: boolean, correct: number): { stars: number; crown: boolean
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null)
+  /** كارت الشاشة ما اتفتحش من الأول (null = تمام) */
+  const [noGfx, setNoGfx] = useState<'wait' | 'help' | 'old' | null>(null)
   const gameRef = useRef<Game | null>(null)
   const [hud, setHud] = useState<Hud>(INITIAL_HUD)
   const [shown, setShown] = useState<ShownQuestion | null>(null)
@@ -188,32 +193,9 @@ export default function App() {
   useEffect(() => {
     const mount = mountRef.current
     if (!mount) return
-    const game = new Game(mount, {
-      onHud: setHud,
-      onSound: (kind) => audio.play(kind),
-      onGraphics: setGfx,
-      onReward: (kind) => {
-        audio.play('reward')
-        setReward(kind)
-        window.clearTimeout(rewardTimer.current)
-        rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
-      },
-      onQuestion: (index) => {
-        const q = tutorialRef.current ? TUTORIAL_QUESTION : roundRef.current[index]
-        if (!q) return
-        if (!tutorialRef.current) backend.show(index)
-        audio.play('question')
-        const { choices, order } = shuffledChoices(q)
-        const t = performance.now()
-        setNow(t)
-        setFeedback(null)
-        answeringRef.current = false
-        setShown({ q, index, choices, order, shownAt: t })
-      },
-    })
-    gameRef.current = game
     // نحمّل صور المشاهد؛ إن فشل شيء نبقى على المجسمات ثلاثية الأبعاد كما كانت
     let cancelled = false
+    let sceneMode = true
     Promise.all(
       SCENE_FILES.map((n) => {
         const img = new Image()
@@ -226,12 +208,72 @@ export default function App() {
       })
       .catch((e) => {
         console.warn('scene images failed, keeping the 3D intro', e)
-        game.setSceneMode(false)
+        sceneMode = false
+        gameRef.current?.setSceneMode(false)
       })
-    if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
+    const begin = (first: WebGLRenderer): void => {
+      const game = new Game(mount, first, {
+        onHud: setHud,
+        onSound: (kind) => audio.play(kind),
+        onGraphics: setGfx,
+        onReward: (kind) => {
+          audio.play('reward')
+          setReward(kind)
+          window.clearTimeout(rewardTimer.current)
+          rewardTimer.current = window.setTimeout(() => setReward(null), 1800)
+        },
+        onQuestion: (index) => {
+          const q = tutorialRef.current ? TUTORIAL_QUESTION : roundRef.current[index]
+          if (!q) return
+          if (!tutorialRef.current) backend.show(index)
+          audio.play('question')
+          const { choices, order } = shuffledChoices(q)
+          const t = performance.now()
+          setNow(t)
+          setFeedback(null)
+          answeringRef.current = false
+          setShown({ q, index, choices, order, shownAt: t })
+        },
+      })
+      gameRef.current = game
+      if (!sceneMode) game.setSceneMode(false)
+      const eq = backend.account()?.equipped
+      if (eq) game.setLook({ fez: eq.fez, trail: eq.trail })
+      if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
+    }
+
+    // المتصفح ساعات بيرفض يفتح كارت الشاشة (دقيقة أو اتنين بعد ما الصورة تقف، أو والذاكرة مليانة):
+    // نفضل نحاول واللعبة تفتح لوحدها، بدل ما الصفحة تقع
+    let timer = 0
+    let waited = 0
+    let logged = false
+    const open = (): void => {
+      const first = openRenderer()
+      if (first) {
+        if (logged) logError('webgl opened late', `${waited}s`)
+        setNoGfx(null)
+        begin(first)
+        return
+      }
+      if (noWebgl()) {
+        setNoGfx('old')
+        logError('webgl unavailable', 'no webgl2')
+        return
+      }
+      const step = waited < 3 ? 1 : 3
+      if (!document.hidden) waited += step
+      if (waited >= 9 && !logged) {
+        logged = true
+        logError('webgl unavailable', refusalReason())
+      }
+      setNoGfx(waited >= 9 ? 'help' : 'wait')
+      timer = window.setTimeout(open, step * 1000)
+    }
+    open()
     return () => {
       cancelled = true
-      game.dispose()
+      window.clearTimeout(timer)
+      gameRef.current?.dispose()
       gameRef.current = null
     }
   }, [])
@@ -808,6 +850,7 @@ export default function App() {
         </button>
       )}
 
+      {noGfx && <NoGraphics state={noGfx} />}
       {gfx !== 'back' && (playing || finishing) && !shown && (
         <div className="overlay pause-screen" onPointerDown={(e) => e.stopPropagation()}>
           {gfx === 'lost' ? (
@@ -817,9 +860,9 @@ export default function App() {
             </>
           ) : (
             <>
-              <h2>الصورة ما رجعتش</h2>
-              <p>موبايلك محتاج يفتح اللعبة من الأول. الجولة دي مش هتتحسب.</p>
-              <button onClick={() => location.reload()}>افتح اللعبة تاني</button>
+              <h2>موبايلك مشغول شوية</h2>
+              <p>سيب اللعبة مفتوحة واقفل التطبيقات التانية. ممكن ياخد دقيقة أو اتنين، ولما الصورة ترجع هتكمّل من مكانك.</p>
+              <button className="secondary" onClick={() => location.reload()}>افتح اللعبة من الأول</button>
             </>
           )}
         </div>
