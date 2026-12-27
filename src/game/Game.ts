@@ -4,6 +4,7 @@ import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from '.
 import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, GATE_MIDDLE, buildDowntown, buildGate, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
+import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track } from './graphics'
 import { ICON_LANE, MID_LANE, STOPS, Tutorial, TUTORIAL_SPEED, type Gesture, type TutorialHud } from './tutorial'
 
 // finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
@@ -254,9 +255,17 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 const loader = new THREE.TextureLoader()
 // صور الشارع نفسه: الشارع بيظهر مرة واحدة لما يكملوا، بدل ما يبان أسود وهو بيتجمّع (وقبلها خلفية هادية من styles.css)
 const worldFiles: Promise<void>[] = []
+function loadNow(url: string, done?: () => void): THREE.Texture {
+  const file = texUrl(url)
+  const loaded = (t: THREE.Texture): void => {
+    track(t, file)
+    done?.()
+  }
+  return loader.load(file, loaded, undefined, () => done?.())
+}
 function loadWorld(url: string): THREE.Texture {
   let tex!: THREE.Texture
-  worldFiles.push(new Promise((done) => (tex = loader.load(url, () => done(), undefined, () => done()))))
+  worldFiles.push(new Promise((done) => (tex = loadNow(url, done))))
   return tex
 }
 // حاجات مش باينة في أول الجولة (قلعة الليل ونور الفوانيس): بتتحمّل في الهدوء بعد ما الشخصيات تخلص، فما تعطّلش زرار ابدأ
@@ -265,9 +274,11 @@ let laterStarted = false
 function loadLater(url: string): THREE.Texture {
   const tex = new THREE.Texture()
   const go = (): void => {
-    new THREE.ImageLoader().load(url, (img) => {
+    const file = texUrl(url)
+    new THREE.ImageLoader().load(file, (img) => {
       tex.image = img
       tex.needsUpdate = true
+      track(tex, file)
     })
   }
   if (laterStarted) go()
@@ -293,7 +304,7 @@ function spriteMaterial(file: string, soft = false): THREE.SpriteMaterial {
   const key = file + (soft ? '#soft' : '')
   let m = spriteMaterials.get(key)
   if (!m) {
-    const tex = file === 'round/lantern-glow.webp' ? loadLater(assetUrl(file)) : loader.load(assetUrl(file))
+    const tex = file === 'round/lantern-glow.webp' ? loadLater(assetUrl(file)) : loadNow(assetUrl(file))
     tex.colorSpace = THREE.SRGBColorSpace
     tex.anisotropy = 4
     m = new THREE.SpriteMaterial({ map: tex, alphaTest: soft ? 0.03 : 0.35, transparent: soft, depthWrite: !soft })
@@ -483,6 +494,9 @@ function buildQuestionIcon(): THREE.Object3D {
   return g
 }
 
+/** لو الصورة فضلت واقفة المدة دي والطالب مستني، تتسجل كعطل */
+const LOST_LOG_MS = 30000
+
 export class Game {
   private renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
@@ -642,8 +656,9 @@ export class Game {
   private lastHud = ''
   private touchStart: { id: number; x: number; y: number; fired: boolean } | null = null
 
-  constructor(private container: HTMLElement, private cb: GameCallbacks) {
-    this.renderer = this.makeRenderer()
+  /** first: كارت الشاشة مفتوح جاهز (openRenderer)، عشان لو المتصفح رفض نقول للطالب بدل ما الصفحة تقع */
+  constructor(private container: HTMLElement, first: THREE.WebGLRenderer, private cb: GameCallbacks) {
+    this.renderer = this.setUp(first)
     container.appendChild(this.renderer.domElement)
     window.addEventListener('pagehide', this.onPageHide)
 
@@ -752,28 +767,22 @@ export class Game {
   private lost = false
   private lostTimer = 0
   private lostInfo = { at: 0, phase: 'ready' as Phase, seen: false }
-  /** كام مرة الصورة وقفت والطالب فاتح اللعبة: من التانية بنخفف دقة الرسم على الجهاز ده */
-  private lostCount = 0
 
-  private makeRenderer(): THREE.WebGLRenderer {
-    // على الموبايل كارت واحد، و high-performance بتخلي المتصفح يسحبه أسرع لما الطالب يخرج من الصفحة
-    const touch = window.matchMedia?.('(pointer: coarse)').matches
-    const r = new THREE.WebGLRenderer({ antialias: this.lostCount < 2, powerPreference: touch ? 'default' : 'high-performance' })
-    r.setPixelRatio(this.pixelRatio())
+  private setUp(r: THREE.WebGLRenderer): THREE.WebGLRenderer {
+    r.setPixelRatio(pixelRatio())
     r.domElement.style.display = 'block'
     r.domElement.style.touchAction = 'none'
     r.domElement.addEventListener('webglcontextlost', this.onLost)
     r.domElement.addEventListener('webglcontextrestored', this.onRestored)
     return r
   }
-  private pixelRatio(): number {
-    return Math.min(window.devicePixelRatio || 1, this.lostCount < 2 ? 2 : 1.5)
-  }
   private dropRenderer(): void {
     const el = this.renderer.domElement
     el.removeEventListener('webglcontextlost', this.onLost)
     el.removeEventListener('webglcontextrestored', this.onRestored)
     this.renderer.dispose()
+    // يسيب الذاكرة حالًا، بدل ما المتصفح يفضل ماسكها لحد ما ينضّف
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss()
     el.remove()
   }
 
@@ -783,7 +792,8 @@ export class Game {
     if (this.lost || this.disposed) return
     this.lost = true
     this.lostInfo = { at: performance.now(), phase: this.phase, seen: !document.hidden }
-    if (this.lostInfo.seen) this.lostCount++
+    this.lostSeconds = 0
+    if (this.lostInfo.seen) noteLoss()
     this.cb.onGraphics?.('lost')
     // الوقت بيتحسب والصفحة ظاهرة بس: وهي مخفية المتصفح مش هيدّينا كارت الشاشة أصلًا
     const STEP = 250
@@ -794,69 +804,67 @@ export class Game {
     this.lostTimer = window.setInterval(() => {
       if (document.hidden) return
       waited += STEP
+      this.lostSeconds = waited / 1000
+      if (waited >= LOST_LOG_MS) this.logLost()
       if (waited < next) return
       tries++
       next = waited + (tries < 4 ? 1500 : 4000)
-      if (this.rebuildRenderer()) this.graphicsBack('rebuilt')
-      else if (tries === 4) {
-        this.logLost()
-        this.cb.onGraphics?.('stuck')
-      }
+      if (this.rebuildRenderer() && this.graphicsBack('rebuilt')) return
+      // المتصفح ساعات بيرفض لحد دقيقتين بعد الوقفة: بنقول للطالب يستنى، والمحاولات مكمّلة والجولة محفوظة
+      if (tries === 4) this.cb.onGraphics?.('stuck')
     }, STEP)
   }
 
   private onRestored = (): void => {
     if (!this.lost || this.disposed) return
-    this.renderer.setPixelRatio(this.pixelRatio())
+    this.renderer.setPixelRatio(pixelRatio())
     this.graphicsBack('restored')
   }
 
   private rebuildRenderer(): boolean {
-    let r: THREE.WebGLRenderer
-    try {
-      r = this.makeRenderer()
-    } catch (e) {
-      console.warn('new renderer failed', e)
-      return false
-    }
+    const r = openRenderer()
+    if (!r) return false
     // شارع الوحدة التانية بيقص المباني عند حد معين: لازم الرسّام الجديد يعمل زيه
     r.localClippingEnabled = this.renderer.localClippingEnabled
     this.dropRenderer()
-    this.renderer = r
+    this.renderer = this.setUp(r)
     this.container.appendChild(r.domElement)
     return true
   }
 
-  private graphicsBack(how: string): void {
-    window.clearInterval(this.lostTimer)
+  /** false لو كارت الشاشة اتسحب تاني وإحنا بنرسم: لسه واقفين، والمحاولات مكمّلة */
+  private graphicsBack(how: string): boolean {
     this.resize()
     // أول رسمة بترفع كل الصور لكارت الشاشة وبتاخد وقت: تخلص قبل ما الجري يكمّل
     this.renderer.render(this.scene, this.camera)
-    // كارت الشاشة ممكن يتسحب تاني وإحنا بنرسم: نستنى الحدث الجاي
-    if (this.renderer.getContext().isContextLost()) {
-      this.lost = false
-      return
-    }
+    if (this.renderer.getContext().isContextLost()) return false
+    window.clearInterval(this.lostTimer)
     this.lost = false
     this.last = performance.now()
     const { at, phase, seen } = this.lostInfo
     // لو حصل والطالب برّه اللعبة ما شافش حاجة، فمش عطل
     if (seen) logError('webgl recovered', `${phase} ${how} ${((this.last - at) / 1000).toFixed(1)}s ${this.screenInfo()}`)
     this.cb.onGraphics?.('back')
+    return true
   }
 
   private screenInfo(): string {
-    return `${innerWidth}x${innerHeight}@${devicePixelRatio}`
+    const mem = (navigator as { deviceMemory?: number }).deviceMemory
+    return `${innerWidth}x${innerHeight}@${devicePixelRatio.toFixed(2)} L${gfxLevel()}${mem ? ` ${mem}GB` : ''}`
   }
+  /** ثواني الوقفة والطالب فاتح اللعبة */
+  private lostSeconds = 0
   private lostLogged = false
   private logLost(): void {
     if (this.lostLogged) return
     this.lostLogged = true
-    logError('webgl context lost', `${this.lostInfo.phase} ${this.screenInfo()}`)
+    logError('webgl context lost', `${this.lostInfo.phase} ${this.lostSeconds}s ${this.screenInfo()}`)
   }
-  // الطالب قفل اللعبة والصورة لسه واقفة: ده عطل لازم نعرفه
+  // الطالب قفل اللعبة والصورة لسه واقفة: لو استنى ومارجعتش ده عطل لازم نعرفه، ولو خرج في لحظتها نسجلها لوحدها
   private onPageHide = (): void => {
-    if (this.lost && this.lostInfo.seen) this.logLost()
+    if (!this.lost || !this.lostInfo.seen) return
+    if (this.lostSeconds >= 5) this.logLost()
+    else logError('webgl left early', `${this.lostInfo.phase} ${this.lostSeconds}s ${this.screenInfo()}`)
   }
 
   dispose(): void {

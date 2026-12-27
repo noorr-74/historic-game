@@ -33,10 +33,23 @@ export function logError(msg: string, place = ''): void {
   }
 }
 
+// كود اللعبة كله في ملفات js على موقعنا. لو الرابط اتفتح من جوه تطبيق (أو المتصفح عليه إضافة)، بيزرع كود بتاعه
+// في الصفحة وأخطاؤه بتوصلنا من غير اسم ملف (زي WebViewJavascriptBridge): مش بتأثر على اللعبة ومش بنسجلها
+function ourFile(file: string | undefined): boolean {
+  if (!file) return false
+  try {
+    const u = new URL(file, location.href)
+    return u.origin === location.origin && /\.(js|tsx?|mjs)$/.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
 /** بيسمع لأي خطأ ما اتمسكش في الصفحة (مرة واحدة عند التشغيل) */
 export function installErrorLogging(): void {
   window.addEventListener('error', (e) => {
     // أخطاء تحميل الصور والملفات مش بتوصل هنا (مش بتطلع لـ window)، دي أخطاء كود بس
+    if (!ourFile(e.filename)) return
     const where = e.filename ? `${e.filename.split('/').pop()}:${e.lineno}:${e.colno}` : ''
     logError(String(e.message || e.error || 'error'), where)
   })
@@ -45,6 +58,7 @@ export function installErrorLogging(): void {
     const msg = r?.message ?? String(r)
     // النت فاصل مش خطأ في اللعبة
     if (/Failed to fetch|NetworkError|Load failed|aborted/i.test(msg)) return
+    if (/WebViewJavascriptBridge/.test(msg)) return
     logError('promise: ' + msg, (r?.stack ?? '').split('\n')[1]?.trim() ?? '')
   })
   // وقفة الرسومات (webgl) بتتسجل من Game.ts، عشان نعرف رجعت لوحدها ولا لأ

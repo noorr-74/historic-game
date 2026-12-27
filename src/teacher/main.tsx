@@ -333,13 +333,23 @@ function Lessons(props: { rows: LessonRow[] }) {
 const LOAD_FIX = '2026-12-22T22:06:00Z'
 // حل وقفة الرسومات ورفض الصوت على الأيفون
 const GFX_AUDIO_FIX = '2026-12-26T21:59:00Z'
+// الذاكرة الأخف، واللعبة اللي بتستنى كارت الشاشة بدل ما تقع
+const GFX_FIX = '2026-12-27T15:27:00Z'
 /** مش عطل محتاج حل: اللعبة بتتصرف فيه لوحدها */
 const SELF_HEALED = 'self'
+/** الموبايل نفسه مش قادر، مش اللعبة: الطالب بيظهرله يعمل إيه */
+const DEVICE = 'device'
 const ERROR_KINDS: [RegExp, string, string, string?][] = [
   [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
   [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
-  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. اللعبة بقت توقف الجري وترجّع الصورة لوحدها، ولو ما رجعتش بتطلب من الطالب يفتحها تاني.', GFX_AUDIO_FIX],
+  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. اللعبة بقت أخف على الموبايلات دي، ولو الصورة وقفت بتحفظ الجولة وتفضل تحاول لحد ما ترجع.', GFX_FIX],
   [/^webgl recovered/, 'الرسومات وقفت لحظة ورجعت', 'اللعبة وقّفت الجري ورجّعت الصورة لوحدها، والطالب كمّل من مكانه.', SELF_HEALED],
+  [/^webgl left early/, 'الطالب خرج والصورة بترجع', 'الصورة وقفت لحظة، والطالب قفل اللعبة قبل ما ترجع.', SELF_HEALED],
+  [/^webgl opened late/, 'اللعبة فتحت متأخر', 'الموبايل كان مشغول ورفض يفتح الرسومات، واللعبة استنت وفتحت لوحدها.', SELF_HEALED],
+  [/^webgl unavailable/, 'موبايل مش قادر يشغّل الرسومات', 'المتصفح قديم أو ذاكرة الموبايل مليانة. الطالب بيظهرله يعمل إيه، واللعبة بتفضل تحاول.', DEVICE],
+  [/Error creating WebGL context/, 'اللعبة ما فتحتش عند الطالب', 'الموبايل رفض يفتح الرسومات فالصفحة كانت بتقع. دلوقتي اللعبة بتستنى وتفتح لوحدها.', GFX_FIX],
+  [/WebViewJavascriptBridge/, 'رسالة من تطبيق تاني', 'الطالب فتح الرابط من جوه تطبيق (زي فيسبوك)، والخطأ من التطبيق نفسه. اللعبة ما اتأثرتش.', GFX_FIX],
+  [/^crash: /, 'اللعبة وقفت فجأة', 'خطأ في الكود، والطالب ظهرله زرار يفتح اللعبة تاني. ابعت التفاصيل للمبرمج.'],
   [/Failed to start the audio device/, 'الصوت ما اشتغلش على الآيفون', 'الآيفون بيرفض الصوت لو فيه مكالمة أو تطبيق تاني شغال. اللعبة نفسها كانت شغالة، وبقت تحاول تشغّل الصوت مع كل لمسة.', GFX_AUDIO_FIX],
   [/^audio still refused/, 'الموبايل فضل رافض يشغّل الصوت', 'غالبًا فيه مكالمة أو تطبيق تاني ماسك الصوت. الطالب لعب عادي من غير صوت.'],
   [/^finish rejected/, 'نتيجة جولة ما اتحفظتش', 'السيرفر رفض نتيجة الجولة، فنقاطها ممكن ما تكونش اتحسبت.'],
@@ -384,7 +394,7 @@ function groupErrors(rows: ErrorRow[]): ErrorGroup[] {
   // اللي لسه ما اتحلش الأول
   return [...groups.values()].sort((a, b) => Number(isFixed(a)) - Number(isFixed(b)) || b.n - a.n)
 }
-const isFixed = (g: ErrorGroup): boolean => g.fixedAt === SELF_HEALED || (!!g.fixedAt && g.built < Date.parse(g.fixedAt))
+const isFixed = (g: ErrorGroup): boolean => g.fixedAt === SELF_HEALED || g.fixedAt === DEVICE || (!!g.fixedAt && g.built < Date.parse(g.fixedAt))
 
 function TechErrors(props: { rows: ErrorRow[] }) {
   const groups = groupErrors(props.rows)
@@ -401,7 +411,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
                 <strong>
                   {g.title}{' '}
                   {isFixed(g) ? (
-                    <span className="t-tag t-tag-good">{g.fixedAt === SELF_HEALED ? 'رجعت لوحدها' : 'اتحل'}</span>
+                    <span className="t-tag t-tag-good">{g.fixedAt === SELF_HEALED ? 'رجعت لوحدها' : g.fixedAt === DEVICE ? 'من الموبايل نفسه' : 'اتحل'}</span>
                   ) : (
                     <span className="t-tag t-tag-bad">{g.fixedAt ? 'رجع بعد الحل' : 'لسه ما اتحلش'}</span>
                   )}
@@ -409,7 +419,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
                 <b className="t-wrong">{g.n === 1 ? 'مرة واحدة' : g.n === 2 ? 'مرتين' : `${num(g.n)} ${g.n <= 10 ? 'مرات' : 'مرة'}`}</b>
               </div>
               <p>{g.hint}</p>
-              {isFixed(g) && g.fixedAt !== SELF_HEALED && <p className="t-fixed">اتحل يوم {fmtDate(g.fixedAt!)}، وما ظهرش تاني من بعدها.</p>}
+              {isFixed(g) && g.fixedAt !== SELF_HEALED && g.fixedAt !== DEVICE && <p className="t-fixed">اتحل يوم {fmtDate(g.fixedAt!)}، وما ظهرش تاني من بعدها.</p>}
               <small>
                 آخر مرة {fmtDate(g.last)}
                 {g.android > 0 && ` • أندرويد ${num(g.android)}`}
