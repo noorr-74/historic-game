@@ -4,7 +4,7 @@ import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from '.
 import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, GATE_MIDDLE, buildDowntown, buildGate, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
-import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track } from './graphics'
+import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track, wasAway } from './graphics'
 import { ICON_LANE, MID_LANE, STOPS, Tutorial, TUTORIAL_SPEED, type Gesture, type TutorialHud } from './tutorial'
 
 // finish: لقطة الوصول للقلعة بعد آخر سؤال، ثم complete (كارت النتيجة). over: بعد لقطة الإمساك عند نفاد المحاولات
@@ -325,7 +325,9 @@ function sprite(file: string, size: number, bottom = 0, sizeY = size, soft = fal
 function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   c.width = c.height = 256
-  const ctx = c.getContext('2d')!
+  const ctx = c.getContext('2d')
+  // الذاكرة خلصت والمتصفح رفض لوحة رسم: نكمّل من غير التوهج بدل ما اللعبة تقع (وزيها القمر والظل)
+  if (!ctx) return new THREE.CanvasTexture(c)
   const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128)
   g.addColorStop(0, 'rgba(255,250,225,1)')
   g.addColorStop(0.12, 'rgba(255,240,190,0.95)')
@@ -342,7 +344,8 @@ function glowTexture(): THREE.CanvasTexture {
 function moonTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas')
   c.width = c.height = 256
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return new THREE.CanvasTexture(c)
   const halo = g.createRadialGradient(128, 128, 34, 128, 128, 128)
   halo.addColorStop(0, 'rgba(190,206,255,0.5)')
   halo.addColorStop(0.3, 'rgba(160,180,240,0.16)')
@@ -406,7 +409,8 @@ function shadowTexture(): THREE.CanvasTexture {
   if (!shadowTex) {
     const c = document.createElement('canvas')
     c.width = c.height = 128
-    const ctx = c.getContext('2d')!
+    const ctx = c.getContext('2d')
+    if (!ctx) return new THREE.CanvasTexture(c)
     const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
     g.addColorStop(0, 'rgba(30,15,5,0.75)')
     g.addColorStop(0.55, 'rgba(30,15,5,0.38)')
@@ -791,7 +795,7 @@ export class Game {
     e.preventDefault()
     if (this.lost || this.disposed) return
     this.lost = true
-    this.lostInfo = { at: performance.now(), phase: this.phase, seen: !document.hidden }
+    this.lostInfo = { at: performance.now(), phase: this.phase, seen: !wasAway() }
     this.lostSeconds = 0
     if (this.lostInfo.seen) noteLoss()
     this.cb.onGraphics?.('lost')
@@ -842,7 +846,7 @@ export class Game {
     this.lost = false
     this.last = performance.now()
     const { at, phase, seen } = this.lostInfo
-    // لو حصل والطالب برّه اللعبة ما شافش حاجة، فمش عطل
+    // لو حصل والطالب برّه اللعبة أو لسه راجع لها، فمش عطل (وبيلاقيها واقفة على شاشة الإيقاف أصلًا)
     if (seen) logError('webgl recovered', `${phase} ${how} ${((this.last - at) / 1000).toFixed(1)}s ${this.screenInfo()}`)
     this.cb.onGraphics?.('back')
     return true
@@ -858,13 +862,13 @@ export class Game {
   private logLost(): void {
     if (this.lostLogged) return
     this.lostLogged = true
-    logError('webgl context lost', `${this.lostInfo.phase} ${this.lostSeconds}s ${this.screenInfo()}`)
+    logError('webgl context lost', `${this.lostInfo.phase} ${this.lostSeconds}s${this.lostInfo.seen ? '' : ' away'} ${this.screenInfo()}`)
   }
   // الطالب قفل اللعبة والصورة لسه واقفة: لو استنى ومارجعتش ده عطل لازم نعرفه، ولو خرج في لحظتها نسجلها لوحدها
   private onPageHide = (): void => {
-    if (!this.lost || !this.lostInfo.seen) return
+    if (!this.lost) return
     if (this.lostSeconds >= 5) this.logLost()
-    else logError('webgl left early', `${this.lostInfo.phase} ${this.lostSeconds}s ${this.screenInfo()}`)
+    else if (this.lostInfo.seen) logError('webgl left early', `${this.lostInfo.phase} ${this.lostSeconds}s ${this.screenInfo()}`)
   }
 
   dispose(): void {

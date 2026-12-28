@@ -335,14 +335,16 @@ const LOAD_FIX = '2026-12-22T22:06:00Z'
 const GFX_AUDIO_FIX = '2026-12-26T21:59:00Z'
 // الذاكرة الأخف، واللعبة اللي بتستنى كارت الشاشة بدل ما تقع
 const GFX_FIX = '2026-12-27T15:27:00Z'
+// صورة محمد علي اللي بترجع فاضية من المتصفح
+const ALI_FIX = '2026-12-28T16:45:00Z'
 /** مش عطل محتاج حل: اللعبة بتتصرف فيه لوحدها */
 const SELF_HEALED = 'self'
 /** الموبايل نفسه مش قادر، مش اللعبة: الطالب بيظهرله يعمل إيه */
 const DEVICE = 'device'
 const ERROR_KINDS: [RegExp, string, string, string?][] = [
   [/^teacher model failed/, 'شكل المستر ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
-  [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'غالبًا النت قطع واللعبة بتفتح. الطالب لعب عادي بشكل بديل بسيط.', LOAD_FIX],
-  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'بتحصل على الأجهزة الضعيفة أو لما ذاكرتها تتملي. اللعبة بقت أخف على الموبايلات دي، ولو الصورة وقفت بتحفظ الجولة وتفضل تحاول لحد ما ترجع.', GFX_FIX],
+  [/^ali model failed/, 'شكل محمد علي باشا ما اتحمّلش', 'النت قطع، أو متصفح الطالب رجّع الصورة فاضية. الطالب لعب عادي بشكل بديل بسيط.', ALI_FIX],
+  [/^webgl context lost/, 'الرسومات وقفت أثناء اللعب', 'الموبايل وقّف الرسومات، والصورة اتأخرت أو الطالب قفل اللعبة قبل ما ترجع. اللعبة بتحفظ الجولة وتفضل تحاول طول ما هي مفتوحة.', DEVICE],
   [/^webgl recovered/, 'الرسومات وقفت لحظة ورجعت', 'اللعبة وقّفت الجري ورجّعت الصورة لوحدها، والطالب كمّل من مكانه.', SELF_HEALED],
   [/^webgl left early/, 'الطالب خرج والصورة بترجع', 'الصورة وقفت لحظة، والطالب قفل اللعبة قبل ما ترجع.', SELF_HEALED],
   [/^webgl opened late/, 'اللعبة فتحت متأخر', 'الموبايل كان مشغول ورفض يفتح الرسومات، واللعبة استنت وفتحت لوحدها.', SELF_HEALED],
@@ -398,9 +400,27 @@ const isFixed = (g: ErrorGroup): boolean => g.fixedAt === SELF_HEALED || g.fixed
 
 function TechErrors(props: { rows: ErrorRow[] }) {
   const groups = groupErrors(props.rows)
+  const [copied, setCopied] = useState(false)
+  // كل الأعطال بتفاصيلها مرة واحدة، من غير ما يفتح كل واحد لوحده
+  const copy = (): void => {
+    const text = props.rows
+      .map((r) => `${r.n}x | ${r.msg} | ${r.place ?? ''} | v ${r.ver ?? ''} | android ${r.android} ios ${r.ios} pc ${r.pc} | ${r.last}`)
+      .join('\n')
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2500)
+    }, () => undefined)
+  }
   return (
     <div className="t-card">
-      <h2>الأعطال الفنية</h2>
+      <div className="t-row">
+        <h2>الأعطال الفنية</h2>
+        {groups.length > 0 && (
+          <button className="t-copy" onClick={copy}>
+            {copied ? 'اتنسخ' : 'انسخ للمبرمج'}
+          </button>
+        )}
+      </div>
       {groups.length === 0 ? (
         <p className="t-empty">مفيش أعطال اتسجلت في الأسبوع ده.</p>
       ) : (
@@ -426,7 +446,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
                 {g.ios > 0 && ` • آيفون ${num(g.ios)}`}
                 {g.pc > 0 && ` • كمبيوتر ${num(g.pc)}`}
               </small>
-              <details>
+              <details open={!isFixed(g)}>
                 <summary>تفاصيل للمبرمج</summary>
                 {g.raw.map((m) => (
                   <code key={m} dir="ltr">
