@@ -21,7 +21,12 @@ const LESSONS: Record<Grade, Record<string, string>> = {
     'u1-l3': 'التحولات الكبرى في مصر (العصر الوسيط)',
     'u1-l4': 'التحولات الكبرى في مصر في العصر الحديث',
   },
-  sec3: {},
+  sec3: {
+    'c1-l1': 'المحاولات الفرنسية والثورة الفرنسية',
+    'c1-l2': 'أحوال المجتمع المصري قبل الحملة',
+    'c1-l3': 'أحداث الحملة بقيادة نابليون',
+    'c1-l4': 'كليبر ومينو وآثار الحملة',
+  },
 }
 const lessonName = (g: Grade, id: string): string => {
   const m = /^(([uc])(\d+))-l(\d+)/.exec(id)
@@ -404,9 +409,9 @@ function Stat(props: { label: string; value: string }) {
 function Lessons(props: { rows: LessonRow[]; grade: Grade; empty: string }) {
   // الدروس المعروفة حتى لو مالهاش إجابات، ومعاها أي درس جديد ليه إجابات
   const ids = [...new Set([...Object.keys(LESSONS[props.grade]), ...props.rows.map((r) => r.lesson)])]
-  if (ids.length === 0) return <p className="t-card t-empty">{props.empty || `لسه مفيش إجابات من طلبة ${GRADES[props.grade]} في الأسبوع ده.`}</p>
   return (
     <>
+      {props.empty && <p className="t-card t-empty">{props.empty}</p>}
       <ul className="t-lessons">
         {ids.map((id, i) => {
           const r = props.rows.find((x) => x.lesson === id)
