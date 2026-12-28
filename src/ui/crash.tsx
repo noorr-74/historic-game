@@ -1,5 +1,5 @@
 // شاشات "اللعبة مش قادرة تفتح": الطالب عمره ما يشوف صفحة فاضية.
-import { Component, useState, type ReactNode } from 'react'
+import { Component, useState, type ErrorInfo, type ReactNode } from 'react'
 import { logError } from '../errors'
 
 const ua = navigator.userAgent
@@ -55,9 +55,12 @@ export class CrashGuard extends Component<{ children: ReactNode }, { crashed: bo
   static getDerivedStateFromError(): { crashed: boolean } {
     return { crashed: true }
   }
-  componentDidCatch(e: unknown): void {
+  componentDidCatch(e: unknown, info: ErrorInfo): void {
     const err = e as { message?: string; stack?: string } | undefined
-    logError('crash: ' + (err?.message ?? String(e)), (err?.stack ?? '').split('\n')[1]?.trim() ?? '')
+    // أول كام سطر من المكان من غير عنوان الموقع، وفين في الواجهة
+    const short = (s: string | null | undefined, n: number): string =>
+      (s ?? '').replaceAll(location.origin + '/assets/', '').split('\n').map((l) => l.trim()).filter((l) => /:\d+/.test(l)).slice(0, n).join(' < ')
+    logError('crash: ' + (err?.message ?? String(e)), `${short(err?.stack, 4)} ## ${short(info.componentStack, 2)}`)
   }
   render(): ReactNode {
     if (!this.state.crashed) return this.props.children

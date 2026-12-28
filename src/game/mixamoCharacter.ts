@@ -563,19 +563,23 @@ interface FigureImage {
   sample(u: number, v: number): [number, number, number]
 }
 
-const loadImage = (url: string): Promise<HTMLImageElement> =>
+const loadImage = (url: string): Promise<HTMLImageElement | ImageBitmap> =>
   withRetry(async () => {
     const img = new Image()
     img.src = url
     await img.decode()
-    return img
+    if (img.naturalWidth > 0) return img
+    // حصلت على أندرويد: المتصفح قال الصورة جاهزة ومقاسها صفر. نجيب الملف نفسه ونفكّه بطريقة تانية
+    const res = await fetch(url, { cache: 'reload' })
+    if (!res.ok) throw new Error(`${res.status} ${url}`)
+    return createImageBitmap(await res.blob())
   })
 
 async function loadFigureImage(url: string): Promise<FigureImage> {
   const img = await loadImage(url)
   const canvas = document.createElement('canvas')
-  canvas.width = img.naturalWidth
-  canvas.height = img.naturalHeight
+  canvas.width = img instanceof HTMLImageElement ? img.naturalWidth : img.width
+  canvas.height = img instanceof HTMLImageElement ? img.naturalHeight : img.height
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0)
   const { width, height } = canvas

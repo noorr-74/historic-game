@@ -22,14 +22,23 @@ let losses = storedLosses()
 /** كام مرة وقفت من ساعة ما اللعبة اتفتحت */
 let sessionLosses = 0
 // كروم على أندرويد بيقول ذاكرة الموبايل بالتقريب (…1، 2، 4، 8). الأيفون ما بيقولش
-const lowMemory = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4
+const deviceMemory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
+const lowMemory = deviceMemory <= 4
 const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
 
-/** 0 = كامل، 1 = صور خفيفة، 2 = صور خفيفة ودقة رسم أقل (اللي الصورة بتقف عنده كتير) */
+/** 0 = كامل، 1 = صور خفيفة، 2 = صور خفيفة ودقة رسم أقل (ذاكرته 2 جيجا أو أقل، أو الصورة بتقف عنده كتير) */
 export function gfxLevel(): 0 | 1 | 2 {
-  if (losses >= 3 || sessionLosses >= 2) return 2
+  if (losses >= 3 || sessionLosses >= 2 || deviceMemory <= 2) return 2
   return losses > 0 || lowMemory ? 1 : 0
 }
+// أندرويد بيسحب كارت الشاشة من اللعبة لما الطالب يروح لتطبيق تاني، والخبر بيوصلنا بعد ما يرجع
+let shownAt = -Infinity
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) shownAt = performance.now()
+})
+/** الطالب برّه اللعبة أو لسه راجع لها: الوقفة سببها الخروج، مش إن اللعبة تقيلة على موبايله */
+export const wasAway = (): boolean => document.hidden || performance.now() - shownAt < 5000
+
 export function noteLoss(): void {
   losses++
   sessionLosses++
