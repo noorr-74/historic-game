@@ -28,6 +28,7 @@ small { color: var(--soft); font-size: 13px; }
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 28px; background: #fff; border-bottom: 1px solid var(--line);
 }
+.t-unit { margin: 0; font-size: 14px; color: var(--soft); }
 .t-week { display: flex; align-items: center; gap: 10px; }
 .t-week label { font-size: 14px; color: var(--soft); }
 .t-week select { padding: 9px 12px; border-radius: 10px; border: 1px solid #aab7cf; background: #fff; color: var(--ink); font-size: 15px; }

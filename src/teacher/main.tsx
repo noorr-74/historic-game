@@ -2,6 +2,7 @@
 // محمية بكلمة سر بتتعمل من SQL Editor (hg_admin_set_teacher_password)، والتحقق منها على السيرفر.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { UNITS, type Grade } from '../content/grades'
 import { installDomGuard } from '../dom-guard'
 import './teacher.css'
 
@@ -10,7 +11,6 @@ const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const PW_KEY = 'hg.teacher.pw'
 const GRADE_KEY = 'hg.teacher.grade'
 
-type Grade = 'bac2' | 'sec3'
 const GRADES: Record<Grade, string> = { bac2: 'تانية بكالوريا', sec3: 'تالتة ثانوي' }
 const otherGrade = (g: Grade): Grade => (g === 'bac2' ? 'sec3' : 'bac2')
 // أسماء الدروس زي ملفات المستر (المفتاح = أول رقم السؤال). درس من غير اسم هنا بيظهر برقمه.
@@ -24,9 +24,11 @@ const LESSONS: Record<Grade, Record<string, string>> = {
   sec3: {},
 }
 const lessonName = (g: Grade, id: string): string => {
-  const m = /^([uc])(\d+)-l(\d+)/.exec(id)
+  const m = /^(([uc])(\d+))-l(\d+)/.exec(id)
   if (!m) return ''
-  return LESSONS[g][m[0]] ?? `${m[1] === 'c' ? 'الفصل' : 'الوحدة'} ${m[2]}، الدرس ${m[3]}`
+  const lesson = `الدرس ${m[4]}`
+  // اسم الفصل المفتوح مكتوب فوق في الصفحة، فمش محتاج يتكرر مع كل درس
+  return LESSONS[g][m[0]] ?? (`${g}-${m[1]}` === UNITS[g].id ? lesson : `${m[2] === 'c' ? 'الفصل' : 'الوحدة'} ${m[3]}، ${lesson}`)
 }
 
 interface TopRow {
@@ -82,10 +84,20 @@ interface Report {
   week_start: string
   current_week: string
   weeks: string[]
+  /** عدد أسئلة السنة الشغالة على السيرفر */
+  questions: number
   students_total: number
   top: TopRow[]
   students: StudentRow[]
 }
+
+/** ليه القسم فاضي: أسئلة السنة لسه ما اتضافتش، ولا محدش لعب في الأسبوع المعروض */
+const emptyReason = (r: Report): string =>
+  r.questions === 0
+    ? `أسئلة ${GRADES[r.grade]} لسه ما اتضافتش. أول ما تتضاف والطلبة يلعبوا، الأرقام هتظهر هنا.`
+    : r.summary.students === 0
+      ? `محدش من طلبة ${GRADES[r.grade]} لعب في الأسبوع ده.`
+      : ''
 
 class WrongPassword extends Error {}
 
@@ -236,7 +248,14 @@ function Panel() {
     <div className="t-app">
       <main className="t-main">
         <header className="t-bar">
-          <h1>{SECTIONS.find((s) => s.id === section)!.title}</h1>
+          <div>
+            <h1>{SECTIONS.find((s) => s.id === section)!.title}</h1>
+            {section !== 'errors' && (
+              <p className="t-unit">
+                {UNITS[report.grade].name}: {UNITS[report.grade].title}
+              </p>
+            )}
+          </div>
           {/* السنة المعلّمة هي سنة الأرقام المعروضة فعلًا، فلو التحميل فشل ما يحصلش لخبطة. الأعطال مشتركة. */}
           {section !== 'errors' && (
             <div className="t-grades" role="group" aria-label="السنة">
@@ -265,6 +284,8 @@ function Panel() {
           {section === 'students' && (
             <AllStudents
               rows={report.students}
+              grade={report.grade}
+              notice={report.questions === 0 ? emptyReason(report) : ''}
               search={search}
               onSearch={setSearch}
               busy={busy}
@@ -272,8 +293,8 @@ function Panel() {
               onFixGrade={setFixing}
             />
           )}
-          {section === 'lessons' && <Lessons rows={report.lessons} grade={report.grade} />}
-          {section === 'hard' && <HardQuestions rows={report.hard} grade={report.grade} />}
+          {section === 'lessons' && <Lessons rows={report.lessons} grade={report.grade} empty={emptyReason(report)} />}
+          {section === 'hard' && <HardQuestions rows={report.hard} grade={report.grade} empty={emptyReason(report)} />}
           {section === 'errors' && <TechErrors rows={report.errors} />}
         </div>
       </main>
@@ -326,18 +347,18 @@ function WeekSummary({ report }: { report: Report }) {
         <Stat label="إجابات صح" value={report.summary.answered ? `${pct(report.summary.correct, report.summary.answered)}%` : '-'} />
         <Stat label="كل المسجلين في السنة" value={num(report.students_total)} />
       </dl>
-      <TopThree grade={report.grade} rows={report.top} />
+      <TopThree grade={report.grade} rows={report.top} empty={emptyReason(report)} />
       <p className="t-note">عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة.</p>
     </>
   )
 }
 
-function TopThree({ grade, rows }: { grade: Grade; rows: TopRow[] }) {
+function TopThree({ grade, rows, empty }: { grade: Grade; rows: TopRow[]; empty: string }) {
   return (
     <div className="t-card">
       <h2>أعلى 3 في الأسبوع: {GRADES[grade]}</h2>
       {rows.length === 0 ? (
-        <p className="t-empty">محدش لعب في الأسبوع ده.</p>
+        <p className="t-empty">{empty || 'لسه محدش خلّص جولة في الأسبوع ده.'}</p>
       ) : (
         <table className="t-table t-top">
           <thead>
@@ -380,10 +401,10 @@ function Stat(props: { label: string; value: string }) {
 }
 
 // نسبة الإجابات الصح في كل درس: أخضر من 75%، برتقالي من 50%، أحمر تحت كده
-function Lessons(props: { rows: LessonRow[]; grade: Grade }) {
+function Lessons(props: { rows: LessonRow[]; grade: Grade; empty: string }) {
   // الدروس المعروفة حتى لو مالهاش إجابات، ومعاها أي درس جديد ليه إجابات
   const ids = [...new Set([...Object.keys(LESSONS[props.grade]), ...props.rows.map((r) => r.lesson)])]
-  if (ids.length === 0) return <p className="t-card t-empty">لسه مفيش إجابات من طلبة {GRADES[props.grade]} في الأسبوع ده.</p>
+  if (ids.length === 0) return <p className="t-card t-empty">{props.empty || `لسه مفيش إجابات من طلبة ${GRADES[props.grade]} في الأسبوع ده.`}</p>
   return (
     <>
       <ul className="t-lessons">
@@ -394,7 +415,8 @@ function Lessons(props: { rows: LessonRow[]; grade: Grade }) {
             <li key={id} className="t-card">
               <div className="t-row">
                 <span>
-                  {i + 1}. {lessonName(props.grade, id)}
+                  {LESSONS[props.grade][id] && `${i + 1}. `}
+                  {lessonName(props.grade, id)}
                 </span>
                 <b>{r ? `${p}%` : '-'}</b>
               </div>
@@ -545,12 +567,12 @@ function TechErrors(props: { rows: ErrorRow[] }) {
   )
 }
 
-function HardQuestions(props: { rows: HardRow[]; grade: Grade }) {
+function HardQuestions(props: { rows: HardRow[]; grade: Grade; empty: string }) {
   return (
     <div className="t-card">
       <h2>أكتر 10 أسئلة الطلبة غلطوا فيها</h2>
       {props.rows.length === 0 ? (
-        <p className="t-empty">لسه مفيش إجابات كفاية. السؤال بيظهر هنا بعد 5 إجابات عليه.</p>
+        <p className="t-empty">{props.empty || 'لسه مفيش إجابات كفاية. السؤال بيظهر هنا بعد 5 إجابات عليه.'}</p>
       ) : (
         <ol className="t-hard">
           {props.rows.map((q) => (
@@ -619,7 +641,7 @@ function FixGrade(props: { student: StudentRow; password: string; onClose(): voi
 }
 
 // كل طلبة السنة المفتوحة: كل رقم موبايل مرة واحدة، الأحدث لعبًا الأول
-function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void; busy: boolean; onExcel(): void; onFixGrade(st: StudentRow): void }) {
+function AllStudents(props: { rows: StudentRow[]; grade: Grade; notice: string; search: string; onSearch(v: string): void; busy: boolean; onExcel(): void; onFixGrade(st: StudentRow): void }) {
   const unset = props.rows.filter((r) => !r.grade_set).length
   const q = props.search.trim()
   const digits = q.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660)).replace(/\D/g, '')
@@ -638,13 +660,14 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
         onChange={(e) => props.onSearch(e.target.value)}
       />
       <span className="t-count">{q ? `${num(rows.length)} من ${num(props.rows.length)}` : `${num(props.rows.length)} طالب`}</span>
-      <button className="t-excel" title="كل الطلبة، مرتبين بنقاط الأسبوع" disabled={props.busy || props.rows.length === 0} onClick={props.onExcel}>
+      <button className="t-excel" title={props.rows.length === 0 ? 'مفيش طلبة ينزلوا في ملف' : 'كل الطلبة، مرتبين بنقاط الأسبوع'} disabled={props.busy || props.rows.length === 0} onClick={props.onExcel}>
         تنزيل Excel
       </button>
       </div>
+      {props.notice && <p className="t-note t-unset">{props.notice}</p>}
       {unset > 0 && <p className="t-note t-unset">{num(unset)} منهم لسه ما اختاروش سنتهم في اللعبة، ومحسوبين هنا مؤقتًا.</p>}
       {rows.length === 0 ? (
-        <p className="t-empty">{q ? 'مفيش طالب بالاسم أو الرقم ده.' : 'لسه محدش اتسجل.'}</p>
+        <p className="t-empty">{q ? 'مفيش طالب بالاسم أو الرقم ده.' : `لسه محدش من طلبة ${GRADES[props.grade]} اتسجل.`}</p>
       ) : (
         <div className="t-scroll">
           <table className="t-table t-all">

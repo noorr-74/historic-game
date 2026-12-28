@@ -466,6 +466,11 @@ begin
     'week_start', wk,
     'current_week', hg_week_start(now()),
     'weeks', (select coalesce(jsonb_agg(distinct week_start order by week_start desc), '[]') from weekly_best),
+    -- عدد اللي لعبوا في كل سنة، زي ما كان بالظبط: نسخة اللوحة القديمة بتاخده في الرد، فما يتشالش
+    'players', (select coalesce(jsonb_object_agg(grade, n), '{}') from (
+        select grade, count(*) n from weekly_best where week_start = wk group by grade) p),
+    -- عدد أسئلة السنة الشغالة: صفر يعني لسه ما اتضافتش، واللوحة بتقول كده بدل أرقام فاضية
+    'questions', (select count(*) from questions where active and split_part(unit, '-', 1) = p_grade),
     'students_total', (select count(*) from students where grade = p_grade),
     -- كل طلبة السنة (كل رقم موبايل مرة واحدة)، الأحدث لعبًا الأول
     'students', (select coalesce(jsonb_agg(jsonb_build_object(
