@@ -198,7 +198,7 @@ function noise(out: AudioNode, t: number, dur: number, opts: { vol?: number; fre
 // زعقة محمد علي: تسجيل حقيقي بصوت المستخدم (design/audio/anger.mp3)، متقصوص ومن غير الصفارة اللي كانت بعده
 let shoutBuf: AudioBuffer | null = null
 function loadShout(): void {
-  fetch(import.meta.env.BASE_URL + "audio/ali-shout.wav")
+  fetch(import.meta.env.BASE_URL + "audio/ali-shout.flac")
     .then((r) => r.arrayBuffer())
     .then((ab) => ctx!.decodeAudioData(ab))
     .then((b) => { shoutBuf = b })
@@ -218,7 +218,7 @@ function shout(out: AudioNode, t: number): void {
 
 // مؤثرات مسجلة جابها المستخدم (design/audio): "بوب" لما يخبط في أيقونة السؤال، و"هيت" لما يخبط في عائق ويقع.
 // اتشال منهم السكوت اللي في الأول عشان يطلعوا على طول. لو لسه ما اتحمّلوش، بيشتغل الصوت المتولّد مكانهم.
-const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav", whistle: "audio/whistle.wav" } as const
+const SAMPLE_FILES = { pop: "audio/pop.wav", hit: "audio/hit.wav", whistle: "audio/whistle.flac" } as const
 const samples: Partial<Record<keyof typeof SAMPLE_FILES, AudioBuffer>> = {}
 function loadSamples(): void {
   for (const [k, file] of Object.entries(SAMPLE_FILES) as [keyof typeof SAMPLE_FILES, string][]) {

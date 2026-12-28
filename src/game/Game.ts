@@ -701,7 +701,7 @@ export class Game {
   private questionIcons: QuestionIcon[] = []
   private scenery: THREE.Object3D[] = []
   private props: THREE.Object3D[] = []
-  private dashes: THREE.Object3D[] = []
+  private dashes: THREE.Object3D | null = null
 
   private phase: Phase = 'ready'
   private lives = MAX_LIVES
@@ -1486,7 +1486,7 @@ export class Game {
     this.scrolls = []
     this.scenery = []
     this.props = []
-    this.dashes = []
+    this.dashes = null
     this.lanterns = []
   }
 
@@ -1550,13 +1550,18 @@ export class Game {
       walk.position.set(side * 5.3, 0.05, -90)
       this.scene.add(walk)
     }
-    for (let i = 0; i < DASH_COUNT; i++) {
-      for (const x of [-1, 1]) {
-        const d = part(box, 0x8d6c4c, 0.14, 0.04, 2.4, x, 0.02, 28 - i * 7)
-        this.scene.add(d)
-        this.dashes.push(d)
-      }
+    // خطوط الطريق كلها رسمة واحدة: شبه بعض وبينهم 7، فبيتحركوا مع بعض ويرجعوا 7
+    const dashes = new THREE.InstancedMesh(box, mat(0x8d6c4c), DASH_COUNT * 2)
+    const dash = new THREE.Object3D()
+    dash.scale.set(0.14, 0.04, 2.4)
+    for (let i = 0; i < DASH_COUNT * 2; i++) {
+      dash.position.set(i % 2 ? 1 : -1, 0.02, 28 - Math.floor(i / 2) * 7)
+      dash.updateMatrix()
+      dashes.setMatrixAt(i, dash.matrix)
     }
+    dashes.frustumCulled = false
+    this.scene.add(dashes)
+    this.dashes = dashes
     // نخل وطاولات أواني على الرصيفين
     for (let i = 0; i < PROP_COUNT; i++) {
       for (const side of [-1, 1]) {
@@ -1718,6 +1723,7 @@ export class Game {
   }
   setPaused(on: boolean): void {
     this.paused = on
+    this.drawNow = true
     this.jumpBuffer = 0
   }
   private moveLane(dir: number): void {
@@ -1794,7 +1800,22 @@ export class Game {
   }
 
   // ---------- الحلقة ----------
+  /**
+   * أقل وقت بين رسمتين. الجري بأقصى سرعة الموبايل دايمًا. وفي الشاشات اللي الشارع فيها واقف (البداية، وكارت السؤال،
+   * والنتيجة) 30 لقطة كفاية، والإيقاف صورة ثابتة: الموبايل يرتاح ويسخن أقل
+   */
+  private frameGap(): number {
+    if (this.paused) return 480
+    return this.phase === 'question' || this.phase === 'ready' || this.phase === 'over' || this.phase === 'complete' ? 30 : 0
+  }
+  /** المقاس اتغيّر (الصورة بتتمسح) أو الإيقاف اتغيّر: ارسم في اللقطة الجاية من غير انتظار */
+  private drawNow = true
   private frame = (now: number): void => {
+    if (!this.drawNow && now - this.last < this.frameGap()) {
+      this.raf = requestAnimationFrame(this.frame)
+      return
+    }
+    this.drawNow = false
     const dt = Math.min(0.05, (now - this.last) / 1000)
     this.last = now
     if (!this.lost) {
@@ -2345,9 +2366,9 @@ export class Game {
       p.position.z += dz
       if (p.position.z > 40) p.position.z -= PROP_COUNT * 14
     }
-    for (const d of this.dashes) {
-      d.position.z += dz
-      if (d.position.z > 31) d.position.z -= DASH_COUNT * 7
+    if (this.dashes) {
+      this.dashes.position.z += dz
+      while (this.dashes.position.z > 3) this.dashes.position.z -= 7
     }
     this.obstacles = this.obstacles.filter((o) => this.keep(o.mesh))
     this.coinsList = this.coinsList.filter((c) => this.keep(c.mesh))
@@ -2678,6 +2699,7 @@ export class Game {
   }
 
   private resize(): void {
+    this.drawNow = true
     const w = this.container.clientWidth || 1
     const h = this.container.clientHeight || 1
     this.renderer.setSize(w, h, false)

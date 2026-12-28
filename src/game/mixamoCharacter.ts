@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { withRetry } from './retry'
 import { unpackCharacter } from './characterPack'
+import { compactCharacter } from './compact'
 import { texUrl, track } from './graphics'
 
 // كل ملفات الشخصية بتبدأ تتحمّل مع بعض من أول لحظة، بدل ما الرأس تستنى الجسم والصور تستنى الرأس.
@@ -1032,6 +1033,8 @@ export async function loadMixamoCharacter(opts: MixamoOptions): Promise<MixamoCh
     }
     actions[name] = mixer.clipAction(clip)
   })
+
+  compactCharacter(fbx)
 
   let current: THREE.AnimationAction | null = null
   const poses = new Map<string, THREE.Quaternion>()
