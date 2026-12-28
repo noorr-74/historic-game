@@ -54,6 +54,8 @@ interface StudentRow {
   last: string | null
   best_ever: number
   week_best: number
+  /** وقت نقاط الأسبوع (null = ما لعبش). النص زي ما راجع من السيرفر، بالميكروثانية */
+  week_best_at: string | null
 }
 interface LessonRow {
   lesson: string
@@ -143,8 +145,13 @@ async function downloadExcel(r: Report): Promise<void> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser')
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const })
   const head = ['#', 'الاسم', 'رقم الموبايل', 'السنة', 'أعلى نقاط الأسبوع ده', 'أعلى نقاط من الأول', 'عدد الجولات', 'آخر لعب', 'اتسجل'].map(bold)
+  // نفس ترتيب «أعلى 3» وترتيب اللعبة: النقاط، وعند التعادل الأسبق أعلى. المقارنة بالنص لأن Date بيضيّع الميكروثانية
+  const at = (st: StudentRow): string => st.week_best_at ?? ''
   const sorted = [...r.students].sort(
-    (a, b) => (b.week_best ?? 0) - (a.week_best ?? 0) || (b.best_ever ?? 0) - (a.best_ever ?? 0),
+    (a, b) =>
+      (b.week_best ?? 0) - (a.week_best ?? 0) ||
+      (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0) ||
+      (b.best_ever ?? 0) - (a.best_ever ?? 0),
   )
   const rows = sorted.map((st, i) => [
     { value: i + 1 },
@@ -463,6 +470,8 @@ const ERROR_KINDS: [RegExp, string, string, string?][] = [
   [/^webgl unavailable/, 'موبايل مش قادر يشغّل الرسومات', 'المتصفح قديم أو ذاكرة الموبايل مليانة. الطالب بيظهرله يعمل إيه، واللعبة بتفضل تحاول.', DEVICE],
   [/Error creating WebGL context/, 'اللعبة ما فتحتش عند الطالب', 'الموبايل رفض يفتح الرسومات فالصفحة كانت بتقع. دلوقتي اللعبة بتستنى وتفتح لوحدها.', GFX_FIX],
   [/WebViewJavascriptBridge/, 'رسالة من تطبيق تاني', 'الطالب فتح الرابط من جوه تطبيق (زي فيسبوك)، والخطأ من التطبيق نفسه. اللعبة ما اتأثرتش.', GFX_FIX],
+  // كروم / فايرفوكس / سفاري. أي سبب تاني لـ harbor failed بيفضل خطأ في اللعبة
+  [/^harbor failed: .*(dynamically imported module|Importing a module script failed|Load failed|NetworkError)/, 'شارع إسكندرية ما اتحمّلش', 'غالبًا نت الطالب قطع وهو بيحمّل الشارع. اللعبة كمّلت في شارع القاهرة بأسئلة سنته عادي.', DEVICE],
   [/^crash: .*(removeChild|insertBefore)/, 'الترجمة التلقائية وقّعت اللعبة', 'متصفح الطالب ترجم الصفحة لوحده وغيّر الكلام من ورا اللعبة. الترجمة اتقفلت على اللعبة، ولو حد ترجم بالعافية هتكمّل عادي.', TRANSLATE_FIX],
   [/^crash: /, 'اللعبة وقفت فجأة', 'خطأ في الكود، والطالب ظهرله زرار يفتح اللعبة تاني. ابعت التفاصيل للمبرمج.'],
   [/Failed to start the audio device/, 'الصوت ما اشتغلش على الآيفون', 'الآيفون بيرفض الصوت لو فيه مكالمة أو تطبيق تاني شغال. اللعبة نفسها كانت شغالة، وبقت تحاول تشغّل الصوت مع كل لمسة.', GFX_AUDIO_FIX],

@@ -476,7 +476,8 @@ begin
     'students', (select coalesce(jsonb_agg(jsonb_build_object(
           'name', st.name, 'phone', st.phone, 'grade', st.grade, 'grade_set', st.grade_set, 'joined', st.created_at,
           'rounds', coalesce(r.n, 0), 'last', r.last, 'best_ever', coalesce(r.best, 0),
-          'week_best', coalesce(wb.score, 0))
+          -- week_best_at: وقت النقاط، عشان ترتيب Excel عند التعادل يبقى زي «أعلى 3» (الأسبق أعلى)
+          'week_best', coalesce(wb.score, 0), 'week_best_at', wb.achieved_at)
           order by r.last desc nulls last, st.created_at desc), '[]')
       from students st
       left join (
