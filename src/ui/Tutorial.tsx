@@ -2,6 +2,7 @@
 // المنطق (إمتى الوقت يقف وإيه الحركة المطلوبة) في game/tutorial.ts
 import type { AnswerResult, RoundQuestion } from '../backend'
 import type { Lesson, TutorialHud } from '../game/tutorial'
+import type { WorldText } from '../content/worlds'
 
 /** سؤال الديمو: مش من بنك الأسئلة، وما بيتبعتش للسيرفر ولا بيتحسب */
 export const TUTORIAL_QUESTION: RoundQuestion = {
@@ -20,21 +21,21 @@ export function tutorialAnswer(choice: number | null, seconds: number): AnswerRe
 // الدروس اللي ليها نقطة في شريط التقدّم
 const STEPS: Lesson[] = ['lanes', 'coins', 'jump', 'slide', 'question']
 
-function words(t: TutorialHud, name: string): { title: string; sub: string } {
+function words(t: TutorialHud, name: string, d: WorldText['demo']): { title: string; sub: string } {
   const side = t.hand === 'right' ? 'اسحب يمين و' : t.hand === 'left' ? 'اسحب شمال و' : ''
   switch (t.lesson) {
     case 'hello':
       return { title: `أهلًا يا ${name}!`, sub: 'ده تدريب سريع.. اهرب من محمد علي باشا اللي وراك!' }
     case 'lanes':
-      return { title: 'اسحب يمين أو شمال', sub: 'عشان تهرب من العربية' }
+      return { title: 'اسحب يمين أو شمال', sub: d.lanes }
     case 'coins':
       return { title: `${side}لمّ العملات`, sub: 'بتشتري بيها حاجات من المحل' }
     case 'jump':
-      return { title: 'اسحب لفوق', sub: 'عشان تنط من فوق الصناديق' }
+      return { title: 'اسحب لفوق', sub: d.jump }
     case 'slide':
-      return { title: 'اسحب لتحت', sub: 'عشان تتزحلق من تحت المظلات' }
+      return { title: 'اسحب لتحت', sub: d.slide }
     case 'question':
-      return { title: `${side}خُد كتاب السؤال`, sub: 'كل سؤال بيقرّبك من القلعة' }
+      return { title: `${side}${d.question}`, sub: d.near }
     default:
       return { title: 'كل إجابة صح ليها هدية!', sub: '' }
   }
@@ -43,6 +44,7 @@ function words(t: TutorialHud, name: string): { title: string; sub: string } {
 export function Tutorial(props: {
   t: TutorialHud
   name: string
+  demo: WorldText['demo']
   /** كارت السؤال مفتوح */
   quiz: boolean
   starting: boolean
@@ -57,7 +59,7 @@ export function Tutorial(props: {
           <h2>كده إنت جاهز!</h2>
           <ul>
             <li>
-              <span>🏰</span>جاوب الـ20 سؤال عشان توصل القلعة، والسرعة بتزيد معاك
+              <span>🏰</span>جاوب الـ20 سؤال عشان {props.demo.goal}، والسرعة بتزيد معاك
             </li>
             <li>
               <span>❤️</span>كل خبطة بتضيّع محاولة من الـ3، ولو خلصوا محمد علي هيمسكك
@@ -77,7 +79,7 @@ export function Tutorial(props: {
     )
   }
   const step = STEPS.indexOf(t.lesson)
-  const { title, sub } = words(t, props.name)
+  const { title, sub } = words(t, props.name, props.demo)
   return (
     <div className="tut">
       {t.hand && <div className="tut-dim" />}

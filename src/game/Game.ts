@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
-import { buildHarbor, type Harbor } from './harbor'
+import type { Harbor } from './harbor'
+import type { World } from '../content/worlds'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
 import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track, wasAway } from './graphics'
@@ -190,8 +191,8 @@ const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
-// عالم تالتة ثانوي (تحت التجربة): في التطوير بس، من رابط آخره ?world=harbor. ربطه بسنة الطالب بعد اعتماد المستخدم
-const HARBOR = import.meta.env.DEV && new URLSearchParams(location.search).get('world') === 'harbor'
+// العالم المفتوح: ميناء الإسكندرية (تالتة ثانوي) ولا القاهرة. بيتغير من Game.setWorld بس
+let HARBOR = false
 // ضباب البحر أزرق فاتح بدل الرملي بتاع القاهرة
 const SEA_HAZE = new THREE.Color(0xc2e4fa)
 // سما أصفى وسحاب أخف من القاهرة، زي الصورة المعتمدة (الفهرس = ترتيب ألوان setStage)
@@ -231,7 +232,15 @@ interface QuestionIcon {
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6, hantour: 2.0 }
 // ارتفاع العائق الذي يجب القفز فوقه (cart/crate)، وهو نفسه سطح الوقوف فوقه: مقاس من حرف الرسمة اللي فوق
 // (الصندوق ~1.05، العربية ~1.83 بعد تكبيرها). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: HARBOR ? 2.1 : 1.15, cart: 1.85, hantour: 2.6 }
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = {
+  crate: 1.0,
+  // شبكة الصيد في الميناء أعلى من النطة: زحلقة بس
+  get barrier() {
+    return HARBOR ? 2.1 : 1.15
+  },
+  cart: 1.85,
+  hantour: 2.6,
+}
 // العوائق اللي ينفع المستر يقف فوقها لو نزل عليها من فوق (وينط منها تاني كأنها الأرض)
 const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true, hantour: false }
 // سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط.
@@ -670,7 +679,7 @@ export class Game {
   private touchStart: { id: number; x: number; y: number; fired: boolean } | null = null
 
   /** first: كارت الشاشة مفتوح جاهز (openRenderer)، عشان لو المتصفح رفض نقول للطالب بدل ما الصفحة تقع */
-  constructor(private container: HTMLElement, first: THREE.WebGLRenderer, private cb: GameCallbacks) {
+  constructor(private container: HTMLElement, first: THREE.WebGLRenderer, private cb: GameCallbacks, private world: World = 'cairo') {
     this.renderer = this.setUp(first)
     container.appendChild(this.renderer.domElement)
     window.addEventListener('pagehide', this.onPageHide)
@@ -681,7 +690,8 @@ export class Game {
     this.sunLight.position.set(-6, 14, 8)
     this.scene.add(this.sunLight)
 
-    this.buildWorld()
+    this.scene.add(this.playerShadow)
+    this.openWorld()
     this.buildSky()
     void Promise.all(worldFiles).then(() => this.showWorld())
     this.scene.add(this.fillLight, this.fillLight.target)
@@ -1284,19 +1294,87 @@ export class Game {
   private playerShadow = buildShadow(1.4, 1.0, 0.05, 0.9)
 
   private harbor: Harbor | null = null
-  private buildWorld(): void {
-    if (HARBOR) {
-      this.harbor = buildHarbor((file) => loadWorld(assetUrl(`sec3-c1/${file}`)))
-      this.scene.add(this.harbor.root, this.playerShadow)
-      for (const lamp of this.harbor.lamps) {
-        const halo = new THREE.Sprite(this.lanternHaloMat)
-        halo.scale.set(3, 3, 1)
-        halo.visible = false
-        lamp.add(halo)
-        this.lanterns.push(halo)
-      }
-      return
+  /** كل حاجة العالم الحالي حطها في المشهد، عشان تتشال لو السنة اتغيرت */
+  private worldParts: THREE.Object3D[] = []
+  /** رقم آخر عالم اتطلب: تحميل قديم خلص متأخر ما يركبش فوق الجديد */
+  private worldJob = 0
+
+  /** بيبني عالم this.world. كود الميناء بيتحمّل لطالب تالتة بس */
+  private openWorld(): void {
+    const job = ++this.worldJob
+    HARBOR = this.world === 'harbor'
+    if (!HARBOR) return this.buildWorld()
+    worldFiles.push(
+      import('./harbor').then(
+        async (m) => {
+          if (job !== this.worldJob || this.disposed) return
+          const from = worldFiles.length
+          this.buildHarborWorld(m.buildHarbor)
+          this.applyEnv()
+          await Promise.all(worldFiles.slice(from))
+        },
+        (e: unknown) => {
+          // ملف العالم ما نزلش (النت قطع): نكمّل في القاهرة بدل شاشة فاضية. الأسئلة بتفضل بتاعة سنته
+          logError('harbor failed: ' + String(e), 'Game.openWorld')
+          if (job !== this.worldJob || this.disposed) return
+          HARBOR = false
+          this.buildWorld()
+          this.reset()
+        },
+      ),
+    )
+  }
+
+  /** سنة الطالب اتحددت أو اتغيرت (دخول، اختيار السنة، خروج): نبدّل العالم. من شاشة البداية بس */
+  setWorld(world: World): void {
+    if (world === this.world || this.phase !== 'ready') return
+    this.world = world
+    this.container.classList.remove('ready')
+    this.pendingModels += 1
+    for (const o of this.worldParts) {
+      this.scene.remove(o)
+      // نفضّي كارت الشاشة من العالم القديم (الموبايلات الضعيفة ما تستحملش الاتنين)
+      o.traverse((c) => {
+        const mesh = c as THREE.Mesh
+        mesh.geometry?.dispose()
+        for (const m of [mesh.material].flat() as Array<THREE.MeshBasicMaterial | undefined>) m?.map?.dispose()
+      })
     }
+    this.worldParts = []
+    this.harbor = null
+    this.backdrop = this.backdropNight = null
+    this.scrolls = []
+    this.scenery = []
+    this.props = []
+    this.dashes = []
+    this.lanterns = []
+    const from = worldFiles.length
+    this.openWorld()
+    this.reset()
+    this.emit(true)
+    const job = this.worldJob
+    void Promise.all(worldFiles.slice(from)).then(() => {
+      if (this.disposed) return
+      if (job === this.worldJob) this.container.classList.add('ready')
+      this.modelDone()
+    })
+  }
+
+  private buildHarborWorld(build: typeof import('./harbor').buildHarbor): void {
+    this.harbor = build((file) => loadWorld(assetUrl(`sec3-c1/${file}`)))
+    this.scene.add(this.harbor.root)
+    this.worldParts.push(this.harbor.root)
+    for (const lamp of this.harbor.lamps) {
+      const halo = new THREE.Sprite(this.lanternHaloMat)
+      halo.scale.set(3, 3, 1)
+      halo.visible = false
+      lamp.add(halo)
+      this.lanterns.push(halo)
+    }
+  }
+
+  private buildWorld(): void {
+    const before = new Set(this.scene.children)
     // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة
     const groundTex = this.tileTexture('world/ground-cobble.webp', 4.2, 7.2)
     this.groundMat.map = groundTex
@@ -1330,7 +1408,6 @@ export class Game {
     bdn.visible = false
     this.scene.add(bdn)
     this.backdropNight = bdn
-    this.scene.add(this.playerShadow)
 
     const ground = new THREE.Mesh(box, this.groundMat)
     ground.scale.set(7.2, 0.2, 320)
@@ -1390,6 +1467,7 @@ export class Game {
         this.scenery.push(plane)
       }
     }
+    this.worldParts = this.scene.children.filter((o) => !before.has(o))
   }
 
   private reset(): void {

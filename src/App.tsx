@@ -12,6 +12,7 @@ import {
 } from './game/Game'
 import { noWebgl, openRenderer, refusalReason } from './game/graphics'
 import { GRADE_CHOICE, UNITS, type Grade } from './content/grades'
+import { WORLD_TEXT, worldOf, type WorldText } from './content/worlds'
 import { ICONS, iconUrl, isIcon } from './content/icons'
 import * as progress from './progress'
 import * as backend from './backend'
@@ -44,13 +45,6 @@ const SCENE_FILES = ['teacher-intro', 'ali-intro']
 const ROUND_FILES = ['win-teacher', 'win-ali', 'teaser-ali-eyes', 'magnet-pickup']
 // لقطة الإمساك: أفضل صورة فقط (الوجهان كبيران وواضحان واليد على الياقة)، تبدأ لما يصل محمد علي للمستر
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
-// حوار لقطة الإمساك (يُختار زوج عشوائي كل مرة): محمد علي يتشفى والمستر يعتذر بخفة دم
-const CATCH_LINES: Array<{ ali: string; teacher: string }> = [
-  { ali: 'قلت لك مفيش مفر يا مهيب! أنا اللي حكمت مصر!', teacher: 'حاضر يا باشا.. هراجع الدرس تاني!' },
-  { ali: 'مين يقدر يوقف محمد علي يا مهيب؟! ولا حد!', teacher: 'أنا يا باشا.. بس مش دلوقتي!' },
-]
-// صيحات محمد علي لما يجري خلف المدرس بعد تعثره عند حافة الطريق
-const EDGE_LINES = ['استنى يا مهيب! مش هتفلت مني!', 'رايح فين يا مهيب؟! أنا وراك!', 'وقّف يا مهيب.. لسه الحساب!']
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/round/${name}.webp`
 
@@ -151,6 +145,12 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [screen, setScreen] = useState<Screen>('none')
   const [acct, setAcct] = useState<Account | null>(() => backend.account())
+  // عالم الطالب من سنته: القاهرة لتانية، وميناء الإسكندرية لتالتة
+  const world = worldOf(acct?.grade)
+  const text = WORLD_TEXT[world]
+  useEffect(() => {
+    gameRef.current?.setWorld(world)
+  }, [world, hud.phase])
   // الطربوش والأثر على المستر حسب اللي الطالب لابسه من المحل
   const lookKey = JSON.stringify(acct?.equipped ?? {})
   useEffect(() => {
@@ -251,7 +251,7 @@ export default function App() {
           answeringRef.current = false
           setShown({ q, index, choices, order, shownAt: t })
         },
-      })
+      }, worldOf(backend.account()?.grade))
       gameRef.current = game
       if (!sceneMode) game.setSceneMode(false)
       const eq = backend.account()?.equipped
@@ -658,19 +658,19 @@ export default function App() {
   const wasCatching = useRef(false)
   useEffect(() => {
     if (catching && !wasCatching.current) {
-      setLineIdx(Math.floor(Math.random() * CATCH_LINES.length))
+      setLineIdx(Math.floor(Math.random() * 2))
       // الموسيقى تسكت خالص، و"الواه" لوحدها؛ بترجع بالتدريج لما يرجع يجري
       audio.musicLevel(0, 0.08)
       audio.play('caught')
     }
     wasCatching.current = catching
   }, [catching])
-  const lines = CATCH_LINES[lineIdx % CATCH_LINES.length]
+  const lines = text.catch[lineIdx % text.catch.length]
   const [edgeIdx, setEdgeIdx] = useState(0)
   const edgeOn = hud.bumpT >= 0
   const wasEdge = useRef(false)
   useEffect(() => {
-    if (edgeOn && !wasEdge.current) setEdgeIdx(Math.floor(Math.random() * EDGE_LINES.length))
+    if (edgeOn && !wasEdge.current) setEdgeIdx(Math.floor(Math.random() * 3))
     wasEdge.current = edgeOn
   }, [edgeOn])
   const catchCard = scenesOk && hud.catchT >= 0 ? CATCH_SEQ.find((s) => hud.catchT >= s.from && hud.catchT < s.to) : undefined
@@ -726,7 +726,7 @@ export default function App() {
       {scenesOk && hud.catchT >= 0.6 && <div className="catch-dim" />}
       {catchCard && <img key={catchCard.img} className="catch-card" src={sceneUrl(catchCard.img)} alt="" />}
       {edgeOn && !hud.tutorial && hud.bumpT >= 0.5 && hud.bumpT < 2.3 && (
-        <div key={'e' + edgeIdx} className="bubble bubble-edge">{EDGE_LINES[edgeIdx % EDGE_LINES.length]}</div>
+        <div key={'e' + edgeIdx} className="bubble bubble-edge">{text.edge[edgeIdx % text.edge.length]}</div>
       )}
 
       {catchCard && hud.catchT >= 1.3 && hud.catchT < 3.1 && (
@@ -741,7 +741,7 @@ export default function App() {
           <Fireworks />
           {winScene && (
             <>
-              <div className="win-title">🏰 وصلت القلعة!</div>
+              <div className="win-title">{text.won}</div>
               <img className="win-ali" src={roundUrl('win-ali')} alt="" />
               <img className="win-teacher" src={roundUrl('win-teacher')} alt="" />
               {winT >= 0.7 && winT < 2.9 && <div className="bubble bubble-win-ali">استنى.. نفسي اتقطع..</div>}
@@ -844,6 +844,7 @@ export default function App() {
       {showCard && summary && (
         <ResultCard
           s={summary}
+          text={text}
           onAgain={() => fromCard(() => void startRound())}
           onMistakes={() => fromCard(() => setScreen('mistakes'))}
           onBoard={() => fromCard(() => setScreen('board'))}
@@ -964,6 +965,7 @@ export default function App() {
         <Tutorial
           t={hud.tutorial}
           name={acct?.name ?? ''}
+          demo={text.demo}
           quiz={!!shown}
           starting={starting}
           onSkip={skipTutorial}
@@ -975,7 +977,7 @@ export default function App() {
 }
 
 // ---------- كارت النتيجة ----------
-function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; onBoard(): void; onHome(): void }) {
+function ResultCard(props: { s: Summary; text: WorldText; onAgain(): void; onMistakes(): void; onBoard(): void; onHome(): void }) {
   const { s } = props
   const v = verdict(s.won, s.correct)
   const remaining = QUESTION_COUNT - s.answered
@@ -1007,7 +1009,7 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
             </span>
           ))}
         </div>
-        {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} للقلعة</div>}
+        {!s.won && remaining > 0 && <div className="castle-left">🏰 فاضلك {questionsWord(remaining)} {props.text.left}</div>}
         <div className="stats">
           {s.answered > 0 && <div>⏱ متوسط إجابتك {secondsWord(Math.round(s.avgSeconds))}</div>}
           <div>
@@ -1030,7 +1032,7 @@ function ResultCard(props: { s: Summary; onAgain(): void; onMistakes(): void; on
         <button className="home-btn" onClick={props.onHome}>
           🏠 الصفحة الرئيسية
         </button>
-        <div className="coming-soon">🔒 الوحدة التانية.. يوم السبت</div>
+        <div className="coming-soon">{props.text.soon}</div>
       </div>
     </div>
   )
