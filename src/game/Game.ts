@@ -188,6 +188,8 @@ const ease = (k: number): number => {
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 28
 const SLIDE_SECONDS = 0.7
+// أوطى وضع في حركة الزحلقة (نسبة من طول المقطع): بعده بيبدأ يقوم
+const SLIDE_LOW = 0.34
 // سحبة القفز اللي تيجي وهو لسه في الهوا تتحفظ المدة دي
 const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
@@ -760,6 +762,9 @@ export class Game {
   /** ارتفاع الأرض تحت المستر دلوقتي: 0 أو سطح صندوق/عربية واقف فوقه */
   private ground = 0
   private slideT = 0
+  /** مكان حركة الزحلقة (0..1). من slideT مش من وقت المقطع: لو سحب لتحت تاني وهو بيتزحلق يفضل نازل، بدل ما المقطع يخلص ويتجمّد واقف */
+  private slideAnim = 0
+  private slideFloor = 0
   private jumpBuffer = 0
   private invuln = 0
   private magnetT = 0
@@ -1783,6 +1788,7 @@ export class Game {
     if (!this.canControl() || !this.allowed('down')) return
     this.jumpBuffer = 0
     if (this.slideT <= 0) this.cb.onSound?.('slide')
+    this.slideFloor = this.slideT > 0 ? SLIDE_LOW : 0
     if (this.y > this.ground + 0.01) this.vy = -16
     this.slideT = SLIDE_SECONDS
   }
@@ -2057,12 +2063,18 @@ export class Game {
           m.play('jump', 0.06, { once: true, timeScale: m.actions.jump.getClip().duration / ((2 * JUMP_VELOCITY) / GRAVITY), restart: true })
           break
         case 'slide':
-          m.play('slide', 0.05, { once: true, timeScale: m.actions.slide.getClip().duration / SLIDE_SECONDS, restart: true })
+          m.play('slide', 0.05, { once: true, timeScale: 0, restart: true })
+          this.slideAnim = 0
           break
         // بعد السقوط ينهض بمزج أبطأ حتى لا يقفز فجأة من الاستلقاء للجري
         case 'run': m.play('run', prev === 'trip' ? 0.3 : 0.15, { restart: true }); break
         default: m.play('idle', 0.2, { restart: true })
       }
+    }
+    if (key === 'slide') {
+      const want = Math.max(this.slideFloor, 1 - this.slideT / SLIDE_SECONDS)
+      this.slideAnim += THREE.MathUtils.clamp(want - this.slideAnim, -dt * 6, dt * 6)
+      m.actions.slide.time = this.slideAnim * m.actions.slide.getClip().duration
     }
     if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
 
