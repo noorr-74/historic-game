@@ -11,7 +11,7 @@ import {
   type RewardKind,
 } from './game/Game'
 import { noWebgl, openRenderer, refusalReason } from './game/graphics'
-import { UNIT } from './content/questions'
+import { GRADE_CHOICE, UNITS, type Grade } from './content/grades'
 import { ICONS, iconUrl, isIcon } from './content/icons'
 import * as progress from './progress'
 import * as backend from './backend'
@@ -22,6 +22,7 @@ import { logError } from './errors'
 import { Fireworks } from './ui/Fireworks'
 import { NoGraphics } from './ui/crash'
 import { CountUp } from './ui/CountUp'
+import { GradePick } from './ui/GradePick'
 import { Shop } from './ui/Shop'
 import { Tutorial, TUTORIAL_QUESTION, tutorialAnswer } from './ui/Tutorial'
 
@@ -157,6 +158,22 @@ export default function App() {
     gameRef.current?.setLook({ fez: eq.fez, trail: eq.trail })
   }, [lookKey, hud.loading])
   const [starting, setStarting] = useState(false)
+  // طالب متسجل من قبل ما تالتة تنزل: يختار سنته مرة واحدة قبل ما يلعب
+  const unit = UNITS[acct?.grade ?? 'bac2']
+  const needGrade = GRADE_CHOICE && !!acct && !acct.gradeSet
+  const [gradeBusy, setGradeBusy] = useState(false)
+  const [gradeError, setGradeError] = useState('')
+  const chooseGrade = (g: Grade): void => {
+    setGradeBusy(true)
+    setGradeError('')
+    backend
+      .setGrade(g)
+      .then(setAcct, (e: unknown) => {
+        console.warn('set grade failed', e)
+        setGradeError('النت فاصل.. جرّب تاني')
+      })
+      .finally(() => setGradeBusy(false))
+  }
   // اختيار/تغيير الأيقونة من شاشة البداية
   const [pickIcon, setPickIcon] = useState(false)
   // تحديث تلقائي: في شاشة البداية بس (مش وسط جولة ولا وهو بيكتب رقمه): أول ما يفتح، ولما يرجع للبداية،
@@ -298,7 +315,15 @@ export default function App() {
       qs = await backend.startRound()
     } catch (e) {
       console.warn('start round failed', e)
-      setStartError('النت فاصل.. اتأكد من النت وجرّب تاني')
+      const why = e instanceof backend.ServerError ? e.message : ''
+      if (why === 'wrong_grade') setAcct(backend.account())
+      setStartError(
+        why === 'no_questions'
+          ? 'أسئلة سنتك لسه بتتجهز'
+          : why === 'wrong_grade'
+            ? 'سنتك اتغيرت.. دوس ابدأ تاني'
+            : 'النت فاصل.. اتأكد من النت وجرّب تاني',
+      )
       window.setTimeout(() => setStartError(''), 4000)
       return
     } finally {
@@ -494,7 +519,7 @@ export default function App() {
     () => progress.tutorialPending() || new URLSearchParams(location.search).has('demo'),
   )
   useEffect(() => {
-    if (!tutorialDue || !acct || !onStart || hud.loading || starting) return
+    if (!tutorialDue || !acct || needGrade || !onStart || hud.loading || starting) return
     setTutorialDue(false)
     tutorialRef.current = true
     scoreRef.current = 0
@@ -502,7 +527,7 @@ export default function App() {
     setShown(null)
     setFeedback(null)
     gameRef.current?.startTutorial()
-  }, [tutorialDue, acct, onStart, hud.loading, starting])
+  }, [tutorialDue, acct, needGrade, onStart, hud.loading, starting])
   const skipTutorial = useCallback(() => {
     progress.setTutorialPending(false)
     tutorialRef.current = false
@@ -600,14 +625,15 @@ export default function App() {
   // أزرار الكارت: أول مرة بعد ما يوصل القلعة تظهر شاشة التشويق قبل ما يكمل
   const fromCard = useCallback(
     (action: () => void) => {
-      if (summary?.won && !progress.teaserSeen()) {
+      // التشويق عن الوحدة التانية: لتانية بس
+      if (summary?.won && acct?.grade !== 'sec3' && !progress.teaserSeen()) {
         afterTeaser.current = action
         setScreen('teaser')
         return
       }
       action()
     },
-    [summary],
+    [summary, acct?.grade],
   )
   const closeTeaser = useCallback(() => {
     progress.markTeaserSeen()
@@ -751,9 +777,11 @@ export default function App() {
         <div className="overlay ready">
           <img className="logo-top" src={LOGO_URL} alt="المهيب" draggable={false} />
           <h1 className="game-title">العب مع المهيب</h1>
-          <p className="unit-line">
-            {UNIT.grade} • {UNIT.name}: {UNIT.title}
-          </p>
+          {(!GRADE_CHOICE || (acct && !needGrade)) && (
+            <p className="unit-line">
+              {unit.grade} • {unit.name}: {unit.title}
+            </p>
+          )}
           {acct ? (
             <>
               <p className="hello-line">
@@ -777,18 +805,24 @@ export default function App() {
                   مش أنت؟
                 </button>
               </p>
-              {acct.best > 0 && <p className="best-line">أحسن نقاط ليك الأسبوع ده: {num(acct.best)}</p>}
-              <div className="start-buttons">
-                <button disabled={hud.loading || starting} onClick={() => void startRound()}>
-                  {hud.loading ? 'جاري التحميل…' : starting ? 'بنجهّز الأسئلة…' : 'ابدأ'}
-                </button>
-                <button className="secondary" onClick={() => setScreen('board')}>
-                  🏆 الترتيب
-                </button>
-                <button className="secondary" onClick={() => setScreen('shop')}>
-                  🛒 المحل
-                </button>
-              </div>
+              {needGrade ? (
+                <GradePick busy={gradeBusy} error={gradeError} onPick={chooseGrade} />
+              ) : (
+                <>
+                  {acct.best > 0 && <p className="best-line">أحسن نقاط ليك الأسبوع ده: {num(acct.best)}</p>}
+                  <div className="start-buttons">
+                    <button disabled={hud.loading || starting} onClick={() => void startRound()}>
+                      {hud.loading ? 'جاري التحميل…' : starting ? 'بنجهّز الأسئلة…' : 'ابدأ'}
+                    </button>
+                    <button className="secondary" onClick={() => setScreen('board')}>
+                      🏆 الترتيب
+                    </button>
+                    <button className="secondary" onClick={() => setScreen('shop')}>
+                      🛒 المحل
+                    </button>
+                  </div>
+                </>
+              )}
             </>
           ) : (
             <Login
@@ -1086,7 +1120,7 @@ function Board(props: { onBack(): void }) {
         </button>
         <h2>ترتيب الأسبوع</h2>
       </div>
-      <div className="board-sub">{UNIT.grade}</div>
+      <div className="board-sub">{UNITS[backend.account()?.grade ?? 'bac2'].grade}</div>
       <div className="page-body">
         <img className="board-logo" src={LOGO_URL} alt="المهيب" draggable={false} />
         {!data ? (
@@ -1152,7 +1186,8 @@ function Login(props: { onDone(a: Account, isNew: boolean): void }) {
   const [phone, setPhone] = useState('')
   const [name, setName] = useState('')
   const [icon, setIcon] = useState<string | null>(null)
-  const [step, setStep] = useState<'phone' | 'name'>('phone')
+  const [step, setStep] = useState<'phone' | 'grade' | 'name'>('phone')
+  const [grade, setGrade] = useState<Grade | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const p = backend.normalizePhone(phone)
@@ -1164,7 +1199,7 @@ function Login(props: { onDone(a: Account, isNew: boolean): void }) {
     try {
       const a = await backend.login(p)
       if (a) props.onDone(a, false)
-      else setStep('name')
+      else setStep(GRADE_CHOICE ? 'grade' : 'name')
     } catch (e) {
       console.warn('login failed', e)
       setError('النت فاصل.. جرّب تاني')
@@ -1179,7 +1214,7 @@ function Login(props: { onDone(a: Account, isNew: boolean): void }) {
     setError('')
     setBusy(true)
     try {
-      props.onDone(await backend.register(p, n, icon), true)
+      props.onDone(await backend.register(p, n, icon, grade), true)
     } catch (e) {
       console.warn('register failed', e)
       setError('النت فاصل.. جرّب تاني')
@@ -1188,6 +1223,15 @@ function Login(props: { onDone(a: Account, isNew: boolean): void }) {
     }
   }
 
+  if (step === 'grade')
+    return (
+      <GradePick
+        onPick={(g) => {
+          setGrade(g)
+          setStep('name')
+        }}
+      />
+    )
   return (
     <form
       className="login"

@@ -100,6 +100,20 @@ create table if not exists client_errors (
 );
 create index if not exists client_errors_at on client_errors (at desc);
 
+-- السنتين (28 ديسمبر): الطالب بيختار سنته مرة واحدة. grade_set = false يعني لسه ما اختارش (كل اللي اتسجلوا قبل تالتة)،
+-- وقيمة grade ساعتها bac2 مؤقتًا. bac2 = تانية بكالوريا، sec3 = تالتة ثانوي.
+alter table students add column if not exists grade_set boolean not null default false;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'students_grade_ok') then
+    alter table students add constraint students_grade_ok check (grade in ('bac2', 'sec3'));
+  end if;
+  -- أعلى نقاط الأسبوع بقت لكل سنة لوحدها: لو سنة الطالب اتغيرت، نقاط السنة القديمة ما تدخلش في الجديدة
+  if (select array_length(conkey, 1) from pg_constraint where conname = 'weekly_best_pkey') = 2 then
+    alter table weekly_best drop constraint weekly_best_pkey;
+    alter table weekly_best add constraint weekly_best_pkey primary key (student_id, grade, week_start);
+  end if;
+end $$;
+
 alter table app_config enable row level security;
 alter table client_errors enable row level security;
 alter table students enable row level security;
@@ -133,7 +147,8 @@ declare me weekly_best;
 begin
   select * into me from weekly_best where student_id = p_student and week_start = p_week and grade = p_grade;
   if not found then return 0; end if;
-  return 1 + (select count(*)::int from weekly_best o
+  -- st.grade: طالب اتنقل لسنة تانية ما يتحسبش في ترتيب سنته القديمة
+  return 1 + (select count(*)::int from weekly_best o join students st on st.id = o.student_id and st.grade = o.grade
     where o.grade = me.grade and o.week_start = me.week_start
       and (o.score > me.score or (o.score = me.score and o.achieved_at < me.achieved_at)));
 end $$;
@@ -141,8 +156,8 @@ end $$;
 create or replace function hg_account_json(s students) returns jsonb
 language sql stable security definer set search_path = public as $$
   select jsonb_build_object(
-    'token', s.token, 'name', s.name, 'icon', s.icon, 'grade', s.grade,
-    'best', coalesce((select score from weekly_best where student_id = s.id and week_start = hg_week_start(now())), 0),
+    'token', s.token, 'name', s.name, 'icon', s.icon, 'grade', s.grade, 'grade_set', s.grade_set,
+    'best', coalesce((select score from weekly_best where student_id = s.id and grade = s.grade and week_start = hg_week_start(now())), 0),
     'coins', s.coins, 'owned', to_jsonb(s.owned), 'equipped', s.equipped
   )
 $$;
@@ -158,16 +173,32 @@ begin
 end $$;
 
 -- p_icon = معرّف الأيقونة (src/content/icons.ts)
+-- p_grade = السنة اللي اختارها (null من نسخة قديمة من اللعبة: بيتسأل بعدين)
 drop function if exists hg_register(text, text);
-create or replace function hg_register(p_phone text, p_name text, p_icon text default null) returns jsonb
+drop function if exists hg_register(text, text, text);
+create or replace function hg_register(p_phone text, p_name text, p_icon text default null, p_grade text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare s students;
 begin
   if trim(p_phone) !~ '^01[0125][0-9]{8}$' then raise exception 'bad_phone'; end if;
   if char_length(trim(p_name)) not between 2 and 20 then raise exception 'bad_name'; end if;
   if p_icon is not null and p_icon !~ '^[a-z-]{2,30}$' then raise exception 'bad_icon'; end if;
-  insert into students (phone, name, icon) values (trim(p_phone), trim(p_name), p_icon) on conflict (phone) do nothing;
+  if p_grade is not null and p_grade not in ('bac2', 'sec3') then raise exception 'bad_grade'; end if;
+  insert into students (phone, name, icon, grade, grade_set)
+    values (trim(p_phone), trim(p_name), p_icon, coalesce(p_grade, 'bac2'), p_grade is not null)
+    on conflict (phone) do nothing;
   select * into s from students where phone = trim(p_phone);
+  return hg_account_json(s);
+end $$;
+
+-- الطالب القديم بيختار سنته مرة واحدة بس. بعدها أي طلب بيرجّع الحساب زي ما هو (التصحيح من لوحة المستر).
+create or replace function hg_set_grade(p_token uuid, p_grade text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s students;
+begin
+  if p_grade is null or p_grade not in ('bac2', 'sec3') then raise exception 'bad_grade'; end if;
+  update students set grade = p_grade, grade_set = true where token = p_token and not grade_set;
+  s := hg_student(p_token);
   return hg_account_json(s);
 end $$;
 
@@ -205,6 +236,8 @@ declare
   qs jsonb;
 begin
   s := hg_student(p_token);
+  -- كل سنة بتاخد أسئلة منهجها بس (اسم الوحدة بيبدأ بالسنة: bac2-u1 ، sec3-c1)
+  if split_part(p_unit, '-', 1) <> s.grade then raise exception 'wrong_grade'; end if;
   for plan in select * from (values (1, 'easy', 4), (2, 'medium', 4), (3, 'hard', 12)) v(o, lvl, cnt) order by o loop
     select coalesce(array_agg(id), '{}') into picked from (
       select q.id from questions q
@@ -287,8 +320,9 @@ begin
   select * into r from rounds where id = p_round and student_id = s.id for update;
   if not found then raise exception 'no_round'; end if;
   wk := hg_week_start(now());
-  prev := coalesce((select score from weekly_best where student_id = s.id and week_start = wk), 0);
-  rank_before := hg_rank(s.id, s.grade, wk);
+  -- سنة الجولة نفسها (r.grade)، مش سنة الطالب دلوقتي: ممكن المستر يصححها وهو بيلعب
+  prev := coalesce((select score from weekly_best where student_id = s.id and grade = r.grade and week_start = wk), 0);
+  rank_before := hg_rank(s.id, r.grade, wk);
   if r.finished_at is null then
     select coalesce(sum(points), 0), count(*) filter (where ok), count(*) filter (where answered_at is not null)
       into v_score, v_correct, v_answered
@@ -302,8 +336,8 @@ begin
     update students set coins = coins + v_coins where id = s.id returning * into s;
     if v_score > 0 then
       insert into weekly_best (student_id, grade, week_start, score, achieved_at, round_id)
-        values (s.id, s.grade, wk, v_score, clock_timestamp(), p_round)
-      on conflict (student_id, week_start) do update
+        values (s.id, r.grade, wk, v_score, clock_timestamp(), p_round)
+      on conflict (student_id, grade, week_start) do update
         set score = excluded.score, achieved_at = excluded.achieved_at, round_id = excluded.round_id
         where excluded.score > weekly_best.score;
     end if;
@@ -314,7 +348,7 @@ begin
     'score', v_score,
     'best', greatest(prev, v_score),
     'new_best', prev > 0 and v_score > prev,
-    'rank', hg_rank(s.id, s.grade, wk),
+    'rank', hg_rank(s.id, r.grade, wk),
     'rank_before', rank_before,
     'coins_added', v_coins,
     'wallet', s.coins
@@ -332,11 +366,11 @@ begin
     into top
   from (
     select st.name, st.icon, st.equipped->>'frame' as frame, w.score, w.achieved_at, w.student_id = s.id as me
-    from weekly_best w join students st on st.id = w.student_id
+    from weekly_best w join students st on st.id = w.student_id and st.grade = w.grade
     where w.grade = s.grade and w.week_start = wk
     order by w.score desc, w.achieved_at limit 13
   ) t;
-  select * into mine from weekly_best where student_id = s.id and week_start = wk;
+  select * into mine from weekly_best where student_id = s.id and grade = s.grade and week_start = wk;
   return jsonb_build_object(
     'top', top,
     'me', case when mine.student_id is null then null
@@ -434,7 +468,7 @@ begin
         select student_id, count(*) filter (where finished_at is not null) n, max(started_at) last, max(score) best
         from rounds group by student_id
       ) r on r.student_id = st.id
-      left join weekly_best wb on wb.student_id = st.id and wb.week_start = wk),
+      left join weekly_best wb on wb.student_id = st.id and wb.grade = st.grade and wb.week_start = wk),
     'top', (select coalesce(jsonb_agg(jsonb_build_object(
           'grade', t.grade, 'rank', t.rn, 'name', t.name, 'phone', t.phone, 'score', t.score, 'at', t.achieved_at)
           order by t.grade, t.rn), '[]')
@@ -515,7 +549,8 @@ revoke all on all tables in schema public from anon, authenticated;
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function
   hg_login(text),
-  hg_register(text, text, text),
+  hg_register(text, text, text, text),
+  hg_set_grade(uuid, text),
   hg_set_icon(uuid, text),
   hg_me(uuid),
   hg_start_round(uuid, text),
