@@ -1,4 +1,4 @@
-// لوحة المستر: أرقام الأسبوع، أعلى 3 طلبة، مستوى الطلبة في كل درس، أكتر أسئلة اتغلط فيها، وكل الطلبة + Excel.
+// لوحة المستر: ملء الشاشة، وكل قسم ليه زرار في القايمة اللي على الشمال (ملخص الأسبوع، الطلبة + Excel، الدروس، الأسئلة، الأعطال).
 // محمية بكلمة سر بتتعمل من SQL Editor (hg_admin_set_teacher_password)، والتحقق منها على السيرفر.
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -137,6 +137,17 @@ async function downloadExcel(r: Report): Promise<void> {
   ]).toFile(`الطلبة ${r.week_start}.xlsx`)
 }
 
+// ---------- الأقسام (القسم المفتوح في الرابط، فتحديث الصفحة ما بيرجّعش للأول) ----------
+type Section = 'week' | 'students' | 'lessons' | 'hard' | 'errors'
+const SECTIONS: { id: Section; title: string; icon: string }[] = [
+  { id: 'week', title: 'ملخص الأسبوع', icon: 'M4 20V10m6 10V4m6 16v-7m5 7H2' },
+  { id: 'students', title: 'كل الطلبة', icon: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7M18.5 14.5A6 6 0 0 1 22 20v1' },
+  { id: 'lessons', title: 'مستوى الدروس', icon: 'M12 6c-2-1.6-5-2-9-2v14c4 0 7 .4 9 2 2-1.6 5-2 9-2V4c-4 0-7 .4-9 2Zm0 0v14' },
+  { id: 'hard', title: 'الأسئلة الصعبة', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.3 9.3a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.2.9-1.2 1.8M12 17h.01' },
+  { id: 'errors', title: 'الأعطال الفنية', icon: 'M12 4 2.5 20h19L12 4Zm0 6v4.5M12 17.2h.01' },
+]
+const readSection = (): Section => SECTIONS.find((s) => s.id === location.hash.slice(1))?.id ?? 'week'
+
 function Panel() {
   const [pw, setPw] = useState(() => sessionStorage.getItem(PW_KEY) ?? '')
   const [typed, setTyped] = useState('')
@@ -145,6 +156,13 @@ function Panel() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
+  const [section, setSection] = useState<Section>(readSection)
+
+  useEffect(() => {
+    const onHash = (): void => setSection(readSection())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   const load = useCallback(async (password: string, w: string | null) => {
     setBusy(true)
@@ -197,96 +215,116 @@ function Panel() {
   }
 
   const weeks = report.weeks.includes(report.current_week) ? report.weeks : [report.current_week, ...report.weeks]
+  const openErrors = groupErrors(report.errors).filter((g) => !isFixed(g)).length
+  return (
+    <div className="t-app">
+      <main className="t-main">
+        <header className="t-bar">
+          <h1>{SECTIONS.find((s) => s.id === section)!.title}</h1>
+          <div className="t-week">
+            <label htmlFor="week">الأسبوع</label>
+            <select id="week" value={report.week_start} onChange={(e) => setWeek(e.target.value)} disabled={busy}>
+              {weeks.map((w) => (
+                <option key={w} value={w}>
+                  {weekLabel(w)}
+                  {w === report.current_week ? ' (الأسبوع ده)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        </header>
+        <div key={section} className={`t-page t-page-${section}`} aria-busy={busy}>
+          {error && <p className="t-error">{error}</p>}
+          {section === 'week' && <WeekSummary report={report} />}
+          {section === 'students' && (
+            <AllStudents rows={report.students} search={search} onSearch={setSearch} busy={busy} onExcel={() => void downloadExcel(report)} />
+          )}
+          {section === 'lessons' && <Lessons rows={report.lessons} />}
+          {section === 'hard' && <HardQuestions rows={report.hard} />}
+          {section === 'errors' && <TechErrors rows={report.errors} />}
+        </div>
+      </main>
+      <aside className="t-side">
+        <div className="t-brand">لوحة المستر</div>
+        <nav aria-label="أقسام اللوحة">
+          {SECTIONS.map((s) => (
+            <a key={s.id} href={`#${s.id}`} aria-current={s.id === section ? 'page' : undefined}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={s.icon} />
+              </svg>
+              <span>{s.title}</span>
+              {s.id === 'errors' && openErrors > 0 && <b title="أعطال لسه ما اتحلتش">{openErrors}</b>}
+            </a>
+          ))}
+        </nav>
+        <button
+          className="t-exit"
+          onClick={() => {
+            sessionStorage.removeItem(PW_KEY)
+            setPw('')
+            setReport(null)
+            setTyped('')
+          }}
+        >
+          خروج
+        </button>
+      </aside>
+    </div>
+  )
+}
+
+function WeekSummary({ report }: { report: Report }) {
   const grades = Object.keys(GRADES).filter((g) => g === 'bac2' || report.top.some((t) => t.grade === g))
   return (
-    <div className="t-wrap">
-      <header className="t-head">
-        <div className="t-row">
-          <h1>لوحة المستر</h1>
-          <button
-            className="t-link"
-            onClick={() => {
-              sessionStorage.removeItem(PW_KEY)
-              setPw('')
-              setReport(null)
-              setTyped('')
-            }}
-          >
-            خروج
-          </button>
-        </div>
-        <label htmlFor="week">الأسبوع</label>
-        <select id="week" value={report.week_start} onChange={(e) => setWeek(e.target.value)} disabled={busy}>
-          {weeks.map((w) => (
-            <option key={w} value={w}>
-              {weekLabel(w)}
-              {w === report.current_week ? ' (الأسبوع ده)' : ''}
-            </option>
-          ))}
-        </select>
-        <dl className="t-stats">
-          <Stat label="طلبة لعبوا" value={num(report.summary.students)} />
-          <Stat label="جولات خلصت" value={num(report.summary.rounds)} />
-          <Stat label="إجابات صح" value={report.summary.answered ? `${pct(report.summary.correct, report.summary.answered)}%` : '-'} />
-          <Stat label="كل المسجلين" value={num(report.students_total)} />
-        </dl>
-      </header>
-      {error && <p className="t-error">{error}</p>}
+    <>
+      <dl className="t-stats">
+        <Stat label="طلبة لعبوا" value={num(report.summary.students)} />
+        <Stat label="جولات خلصت" value={num(report.summary.rounds)} />
+        <Stat label="إجابات صح" value={report.summary.answered ? `${pct(report.summary.correct, report.summary.answered)}%` : '-'} />
+        <Stat label="كل المسجلين" value={num(report.students_total)} />
+      </dl>
+      {grades.map((g) => (
+        <TopThree key={g} grade={g} rows={report.top.filter((t) => t.grade === g)} />
+      ))}
+      <p className="t-note">عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة.</p>
+    </>
+  )
+}
 
-      {grades.map((g) => {
-        const rows = report.top.filter((t) => t.grade === g)
-        return (
-          <div key={g} className="t-card">
-            <h2>أعلى 3 في الأسبوع: {gradeName(g)}</h2>
-            {rows.length === 0 ? (
-              <p className="t-empty">محدش لعب في الأسبوع ده.</p>
-            ) : (
-              <table className="t-table">
-                <thead>
-                  <tr>
-                    <th />
-                    <th>الاسم</th>
-                    <th>الموبايل</th>
-                    <th>النقاط</th>
-                    <th>اليوم</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((t) => (
-                    <tr key={t.rank}>
-                      <td>
-                        <span className={`t-rank t-rank-${t.rank}`}>{t.rank}</span>
-                      </td>
-                      <td>{t.name}</td>
-                      <td dir="ltr">
-                        <a href={`tel:${t.phone}`}>{t.phone}</a>
-                      </td>
-                      <td className="t-score">{num(t.score)}</td>
-                      <td dir="ltr" className="t-time">
-                        {fmtDate(t.at)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )
-      })}
-
-      <Lessons rows={report.lessons} />
-      <HardQuestions rows={report.hard} />
-
-      <AllStudents rows={report.students} search={search} onSearch={setSearch} />
-
-      <button className="t-excel" disabled={busy || report.students.length === 0} onClick={() => void downloadExcel(report)}>
-        تنزيل Excel
-      </button>
-      <TechErrors rows={report.errors} />
-      <p className="t-note">
-        عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة. كل طالب متسجل مرة واحدة برقم
-        موبايله. ملف Excel فيه كل الطلبة، مرتبين بنقاط الأسبوع ده.
-      </p>
+function TopThree({ grade, rows }: { grade: string; rows: TopRow[] }) {
+  return (
+    <div className="t-card">
+      <h2>أعلى 3 في الأسبوع: {gradeName(grade)}</h2>
+      {rows.length === 0 ? (
+        <p className="t-empty">محدش لعب في الأسبوع ده.</p>
+      ) : (
+        <table className="t-table t-top">
+          <thead>
+            <tr>
+              <th aria-label="المركز" />
+              <th>الاسم</th>
+              <th>الموبايل</th>
+              <th>النقاط</th>
+              <th>اليوم</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((t) => (
+              <tr key={t.rank}>
+                <td>
+                  <span className={`t-rank t-rank-${t.rank}`}>{t.rank}</span>
+                </td>
+                <td>{t.name}</td>
+                <td>
+                  <a dir="ltr" href={`tel:${t.phone}`}>{t.phone}</a>
+                </td>
+                <td className="t-score">{num(t.score)}</td>
+                <td className="t-time">{fmtDate(t.at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   )
 }
@@ -303,14 +341,13 @@ function Stat(props: { label: string; value: string }) {
 // نسبة الإجابات الصح في كل درس: أخضر من 75%، برتقالي من 50%، أحمر تحت كده
 function Lessons(props: { rows: LessonRow[] }) {
   return (
-    <div className="t-card">
-      <h2>مستوى الطلبة في كل درس</h2>
+    <>
       <ul className="t-lessons">
         {Object.entries(LESSONS).map(([id, title], i) => {
           const r = props.rows.find((x) => x.lesson === id)
           const p = r ? pct(r.correct, r.answered) : 0
           return (
-            <li key={id}>
+            <li key={id} className="t-card">
               <div className="t-row">
                 <span>
                   {i + 1}. {title}
@@ -325,7 +362,8 @@ function Lessons(props: { rows: LessonRow[] }) {
           )
         })}
       </ul>
-    </div>
+      <p className="t-note">النسبة هي الإجابات الصح من كل إجابات الطلبة في الأسبوع.</p>
+    </>
   )
 }
 
@@ -417,14 +455,11 @@ function TechErrors(props: { rows: ErrorRow[] }) {
   }
   return (
     <div className="t-card">
-      <div className="t-row">
-        <h2>الأعطال الفنية</h2>
-        {groups.length > 0 && (
-          <button className="t-copy" onClick={copy}>
-            {copied ? 'اتنسخ' : 'انسخ للمبرمج'}
-          </button>
-        )}
-      </div>
+      {groups.length > 0 && (
+        <button className="t-copy" onClick={copy}>
+          {copied ? 'اتنسخ' : 'انسخ للمبرمج'}
+        </button>
+      )}
       {groups.length === 0 ? (
         <p className="t-empty">مفيش أعطال اتسجلت في الأسبوع ده.</p>
       ) : (
@@ -469,7 +504,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
 function HardQuestions(props: { rows: HardRow[] }) {
   return (
     <div className="t-card">
-      <h2>أكتر أسئلة الطلبة غلطوا فيها</h2>
+      <h2>أكتر 10 أسئلة الطلبة غلطوا فيها</h2>
       {props.rows.length === 0 ? (
         <p className="t-empty">لسه مفيش إجابات كفاية. السؤال بيظهر هنا بعد 5 إجابات عليه.</p>
       ) : (
@@ -499,22 +534,28 @@ function HardQuestions(props: { rows: HardRow[] }) {
 }
 
 // كل الطلبة اللي دخلوا اللعبة: كل رقم موبايل مرة واحدة، الأحدث لعبًا الأول
-function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void }) {
+function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void; busy: boolean; onExcel(): void }) {
   const q = props.search.trim()
   const digits = q.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660)).replace(/\D/g, '')
   const rows = q
     ? props.rows.filter((r) => r.name.includes(q) || (digits.length >= 3 && r.phone.includes(digits)))
     : props.rows
   return (
-    <div className="t-card">
-      <h2>كل الطلبة ({num(props.rows.length)})</h2>
+    <div className="t-card t-fill">
+      <div className="t-tools">
       <input
         className="t-search"
         type="search"
         placeholder="دوّر بالاسم أو رقم الموبايل"
+        aria-label="دوّر بالاسم أو رقم الموبايل"
         value={props.search}
         onChange={(e) => props.onSearch(e.target.value)}
       />
+      <span className="t-count">{q ? `${num(rows.length)} من ${num(props.rows.length)}` : `${num(props.rows.length)} طالب`}</span>
+      <button className="t-excel" title="كل الطلبة، مرتبين بنقاط الأسبوع" disabled={props.busy || props.rows.length === 0} onClick={props.onExcel}>
+        تنزيل Excel
+      </button>
+      </div>
       {rows.length === 0 ? (
         <p className="t-empty">{q ? 'مفيش طالب بالاسم أو الرقم ده.' : 'لسه محدش اتسجل.'}</p>
       ) : (
@@ -534,13 +575,13 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
               {rows.map((r) => (
                 <tr key={r.phone}>
                   <td>{r.name}</td>
-                  <td dir="ltr">
-                    <a href={`tel:${r.phone}`}>{r.phone}</a>
+                  <td>
+                    <a dir="ltr" href={`tel:${r.phone}`}>{r.phone}</a>
                   </td>
                   <td className="t-score">{r.week_best ? num(r.week_best) : '-'}</td>
                   <td>{num(r.best_ever)}</td>
                   <td>{num(r.rounds)}</td>
-                  <td dir="ltr" className="t-time">
+                  <td className="t-time">
                     {r.last ? fmtDate(r.last) : 'ما لعبش لسه'}
                   </td>
                 </tr>
