@@ -10,7 +10,7 @@ const START_Z = 42
 const VARIANTS = 5
 const NEAR_Z = -34
 
-type Key = 'a' | 'b' | 'c' | 'mash' | 'rail' | 'stone' | 'plain' | 'props' | 'shadow'
+type Key = 'a' | 'b' | 'c' | 'mash' | 'rail' | 'stone' | 'plain' | 'props' | 'shadow' | 'spill'
 type Pt = THREE.Vector3
 const V = (x: number, y: number, z: number): Pt => new THREE.Vector3(x, y, z)
 const ZERO = [0, 0, 0, 0, 0, 0, 0, 0]
@@ -96,6 +96,7 @@ class Batch {
       geo.setIndex(b.idx)
       const mesh = new THREE.Mesh(geo, mats[key])
       if (key === 'shadow') mesh.renderOrder = 1
+      if (key === 'spill') mesh.renderOrder = 2
       mesh.matrixAutoUpdate = false
       g.add(mesh)
     }
@@ -140,6 +141,78 @@ function prop(b: Batch, name: Prop, x: number, y: number, z: number, h: number, 
   const [l, k] = flip ? [u1, u0] : [u0, u1]
   const [cx, cz] = [(Math.cos(ry) * w) / 2, (-Math.sin(ry) * w) / 2]
   b.quad('props', [V(x - cx, y, z - cz), V(x + cx, y, z + cz), V(x + cx, y + h, z + cz), V(x - cx, y + h, z - cz)], [l, v0, k, v0, k, v1, l, v1], [shade * 0.9, shade * 0.9, shade, shade])
+}
+
+// ---------- نور الليل ----------
+/** من 0 (نهار) لـ 1 (ليل) */
+const nightLight = { value: 0 }
+/** لون إزاز الفوانيس متضروب في الرقم ده، والخامة بتعرفه وبتولّعه بالليل */
+const BULB = 8
+type Lit = [x0: number, y0: number, x1: number, y1: number, power: number]
+
+/** خريطة نور لوش البيت: الشبابيك المنوّرة وهالتها على الحيطة */
+function glowMap(lit: Lit[]): THREE.Texture {
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 384
+  const g = c.getContext('2d')
+  if (g) {
+    g.scale(0.25, 0.25)
+    g.fillStyle = '#000'
+    g.fillRect(0, 0, TW, TH)
+    g.globalCompositeOperation = 'lighter'
+    for (const [x0, y0, x1, y1, p] of lit) {
+      const [cx, cy, r] = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * 0.9]
+      const halo = g.createRadialGradient(cx, cy, r * 0.25, cx, cy, r)
+      halo.addColorStop(0, `rgba(255,150,60,${0.34 * p})`)
+      halo.addColorStop(1, 'rgba(255,140,50,0)')
+      g.fillStyle = halo
+      g.fillRect(cx - r, cy - r, r * 2, r * 2)
+      g.fillStyle = `rgba(255,178,84,${0.8 * p})`
+      g.fillRect(x0, y0, x1 - x0, y1 - y0)
+    }
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.wrapS = t.wrapT = THREE.RepeatWrapping
+  return t
+}
+/** كود زيادة للخامة: بيتضاف بعد لون الصورة */
+function nightShader(m: THREE.MeshBasicMaterial, key: string, code: string, glow?: THREE.Texture): THREE.MeshBasicMaterial {
+  m.onBeforeCompile = (s) => {
+    s.uniforms.nightLight = nightLight
+    if (glow) s.uniforms.glowMap = { value: glow }
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform float nightLight;${glow ? '\nuniform sampler2D glowMap;' : ''}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${code}`)
+  }
+  m.customProgramCacheKey = () => key
+  return m
+}
+const LIT_HOUSE = 'diffuseColor.rgb += texture2D( glowMap, vMapUv ).rgb * nightLight * ( sampledDiffuseColor.rgb * 2.1 + 0.14 );'
+// فتحات المشربية كحلي في الصورة: بالليل بينوّر منها ضي الأوضة، أقوى تحت النص
+// (اللي لونها مصفّر سنة = أوضة مطفية)
+const LIT_MASH = `float hole = 1.0 - smoothstep( 0.02, 0.09, sampledDiffuseColor.g );
+  diffuseColor.rgb += vec3( 1.0, 0.5, 0.15 ) * hole * nightLight * step( 0.95, vColor.b / vColor.r ) * ( 0.5 + 0.35 * vMapUv.y );`
+const LIT_BULB = `if ( vColor.r > 3.0 ) diffuseColor.rgb = vColor.rgb / ${BULB.toFixed(1)} * mix( diffuse, vec3( 1.3, 1.12, 0.85 ), nightLight );`
+// إزاز فانوس الميناء جوه props.webp
+const LIT_LAMP = `vec2 lp = vec2( vMapUv.x * 2048.0, ( 1.0 - vMapUv.y ) * 1024.0 );
+  if ( lp.x > 580.0 && lp.x < 680.0 && lp.y > 100.0 && lp.y < 215.0 ) diffuseColor.rgb = mix( diffuseColor.rgb, sampledDiffuseColor.rgb * vec3( 1.7, 1.45, 1.1 ), nightLight );`
+
+function spillTexture(): THREE.Texture {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const g = c.getContext('2d')
+  if (g) {
+    const r = g.createRadialGradient(64, 64, 4, 64, 64, 64)
+    r.addColorStop(0, 'rgba(255,168,80,1)')
+    r.addColorStop(0.5, 'rgba(255,150,64,0.4)')
+    r.addColorStop(1, 'rgba(255,140,50,0)')
+    g.fillStyle = r
+    g.fillRect(0, 0, 128, 128)
+  }
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
 }
 
 // ---------- البيوت ----------
@@ -246,13 +319,14 @@ const groundShadow = (b: Batch, x: number, y: number, z: number, rx: number, rz 
 }
 
 /** مشربية خشب مقفولة طالعة من الحيطة */
-function mashrabiya(b: Batch, x: number, y: number, w: number, h = 2.7): void {
+function mashrabiya(b: Batch, x: number, y: number, w: number, h = 2.7, lit = true): void {
   const d = 0.8
   const [l, r] = [x - w / 2, x + w / 2]
   const n = Math.max(1, Math.round(w / 0.9)) / 3
-  b.quad('mash', [V(l, y, d), V(r, y, d), V(r, y + h, d), V(l, y + h, d)], [0, 0, n, 0, n, 1, 0, 1], 1.05)
-  b.quad('mash', [V(l, y, 0), V(l, y, d), V(l, y + h, d), V(l, y + h, 0)], [0, 0, 1 / 3, 0, 1 / 3, 1, 0, 1], 0.95)
-  b.quad('mash', [V(r, y, d), V(r, y, 0), V(r, y + h, 0), V(r, y + h, d)], [0, 0, 1 / 3, 0, 1 / 3, 1, 0, 1], 0.72)
+  const c = lit ? 0xffffff : 0xfffff0
+  b.quad('mash', [V(l, y, d), V(r, y, d), V(r, y + h, d), V(l, y + h, d)], [0, 0, n, 0, n, 1, 0, 1], 1.05, c)
+  b.quad('mash', [V(l, y, 0), V(l, y, d), V(l, y + h, d), V(l, y + h, 0)], [0, 0, 1 / 3, 0, 1 / 3, 1, 0, 1], 0.95, c)
+  b.quad('mash', [V(r, y, d), V(r, y, 0), V(r, y + h, 0), V(r, y + h, d)], [0, 0, 1 / 3, 0, 1 / 3, 1, 0, 1], 0.72, c)
   b.box(BLUE, w + 0.18, 0.16, d + 0.1, x, y - 0.06, d / 2)
   b.box(BLUE, w + 0.22, 0.14, d + 0.14, x, y + h + 0.05, d / 2)
   // سقف مايل
@@ -367,7 +441,7 @@ function awning(b: Batch, x: number, w: number, y: number): void {
 function lantern(b: Batch, x: number, y: number): void {
   if (b.low) return
   b.box(0x6d4a22, 0.06, 0.06, 0.5, x, y + 0.42, 0.25)
-  b.add(shapes().cyl, 0xffd27a, move(x, y, 0.48, 0.17, 0.42, 0.17), 'plain', 1.05)
+  b.add(shapes().cyl, 0xffd27a, move(x, y, 0.48, 0.17, 0.42, 0.17), 'plain', BULB)
   b.add(shapes().cyl, 0x8a6128, move(x, y + 0.25, 0.48, 0.22, 0.08, 0.22))
   b.add(shapes().cyl, 0x8a6128, move(x, y - 0.24, 0.48, 0.18, 0.06, 0.18))
 }
@@ -429,7 +503,7 @@ function house(b: Batch, o: House): void {
   for (const [kind, c, f, w] of o.bays ?? []) {
     const y = H0 + f * FLOOR
     const x = colX(c)
-    if (kind === 'mash') mashrabiya(b, x, y + 0.6, w, 3)
+    if (kind === 'mash') mashrabiya(b, x, y + 0.6, w, 3, (c + f + (o.key === 'a' ? 1 : 0)) % 3 !== 0)
     else {
       balcony(b, x, y + 0.2, w, kind === 'loggia')
       if (kind === 'loggia') for (const k of [-1, 1]) planter(b, x + k * (w / 2 - 0.7), y + 0.32, 0.68, 0.9, k + c)
@@ -438,6 +512,10 @@ function house(b: Batch, o: House): void {
   }
   if (o.awning) awning(b, 0, 6.2, H0 + 0.05)
   for (const x of o.lanterns ?? []) lantern(b, x, 3)
+  // نور على الرصيف قدام الدكان والفوانيس (بالليل بس)
+  const pool = (x: number, w: number, z1: number): void => b.quad('spill', [V(x - w / 2, 0.05, z1), V(x + w / 2, 0.05, z1), V(x + w / 2, 0.05, -0.2), V(x - w / 2, 0.05, -0.2)], [0, 0, 1, 0, 1, 1, 0, 1])
+  if (o.awning) pool(0, 8, 3.4)
+  else if (o.lanterns) pool(0, 6, 2.6)
 }
 
 // ترتيب البيوت: 3 تصميمات بس، والاختلاف من الارتفاع والبروز والحاجات البارزة
@@ -626,6 +704,81 @@ function sea(map: THREE.Texture): THREE.Mesh {
   return m
 }
 
+// ---------- معركة أبي قير البحرية (بالليل) ----------
+// حريق بعيد في آخر البحر: لهب ودخان من صورة واحدة (battle.webp: الدخان شمال واللهب يمين)، ووهج، وانعكاس على المية
+interface Battle {
+  root: THREE.Group
+  update(dt: number): void
+}
+function battle(map: THREE.Texture, glowTex: THREE.Texture): Battle {
+  const root = new THREE.Group()
+  const mat = (p: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, fog: false, ...p })
+  const add = THREE.AdditiveBlending
+  const smokeM = mat({ map })
+  const flameM = mat({ map, blending: add })
+  const glowM = mat({ map: glowTex, blending: add })
+  const waterM = mat({ map: glowTex, blending: add })
+  const flashM = mat({ map: glowTex, blending: add, color: 0xffe0b0 })
+  const piece = (u0: number, u1: number, v0: number, v1: number): THREE.PlaneGeometry => {
+    const g = new THREE.PlaneGeometry(1, 1)
+    const uv = g.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0))
+    return g.translate(0, 0.5, 0) as THREE.PlaneGeometry
+  }
+  const [smokeG, flameG] = [piece(0.002, 0.498, 0, 1), piece(0.502, 0.998, 0.67, 0.998)]
+  const flat = new THREE.PlaneGeometry(1, 1)
+  const put = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, w: number, h: number, order: number): THREE.Mesh => {
+    const o = new THREE.Mesh(g, m)
+    o.position.set(x, y, z)
+    o.scale.set(w, h, 1)
+    o.renderOrder = order
+    root.add(o)
+    return o
+  }
+  // [مكان، بُعد، حجم]: على نفس مراكب الأسطول البعيدة
+  const fires = [[-45.5, -189, 0.62], [-68, -174, 0.72], [-35, -196, 0.42]].map(([x, z, k], i) => {
+    put(smokeG, smokeM, x + 9 * k, 1, z - 0.5, 42 * k, 60 * k, -0.7)
+    const glow = put(flat, glowM, x, 5 * k, z - 0.8, 46 * k, 30 * k, -0.8)
+    const flame = put(flameG, flameM, x, -0.6, z + 0.4, 11 * k, 9 * k, 3)
+    const shine = put(flat, waterM, x * 0.86, SEA_Y + 0.05, z * 0.86, 9 * k, 60, 2)
+    shine.rotation.x = -Math.PI / 2
+    return { glow, flame, shine, k, seed: i * 2.7 }
+  })
+  const flash = put(flat, flashM, -58, 4, -185, 22, 14, 3)
+  flash.visible = false
+  let t = 0
+  let next = 1.5
+  return {
+    root,
+    update(dt) {
+      const n = THREE.MathUtils.clamp((nightLight.value - 0.55) / 0.45, 0, 1)
+      root.visible = n > 0.01
+      if (!root.visible) return
+      t += dt
+      smokeM.opacity = 0.9 * n
+      flameM.opacity = n
+      for (const f of fires) {
+        const w = 0.5 + 0.5 * Math.sin(t * 7.3 + f.seed) * Math.sin(t * 11.9 + f.seed * 2)
+        f.flame.scale.set(11 * f.k * (0.94 + 0.1 * w), 9 * f.k * (0.82 + 0.34 * w), 1)
+        f.glow.scale.set((44 + 6 * w) * f.k, (28 + 5 * w) * f.k, 1)
+        f.shine.scale.x = 8 * f.k + 2.5 * w
+      }
+      const soft = 0.5 + 0.5 * Math.sin(t * 9.1) * Math.sin(t * 5.3)
+      glowM.opacity = n * (0.5 + 0.18 * soft)
+      waterM.opacity = n * (0.4 + 0.18 * soft)
+      // ومضة مدفع بعيدة كل كام ثانية
+      next -= dt
+      if (next < 0) {
+        next = 2.2 + 2.6 * Math.abs(Math.sin(t * 3.1))
+        flash.position.x = -40 - 34 * Math.abs(Math.sin(t * 1.7))
+      }
+      const since = next > 2 ? 0 : 2 - next
+      flash.visible = since > 0 && since < 0.16
+      flashM.opacity = n * 0.7
+    },
+  }
+}
+
 // ---------- العالم ----------
 const ROAD_TONE = new THREE.Color(0.86, 0.78, 0.74)
 const WALK_TONE = new THREE.Color(0.95, 0.88, 0.82)
@@ -636,7 +789,7 @@ export interface Harbor {
   move(dz: number, dt: number): void
   /** أماكن لمبات الفوانيس، عشان هالة الليل */
   lamps: THREE.Object3D[]
-  setTint(tint: THREE.Color, haze: THREE.Color): void
+  setTint(tint: THREE.Color, haze: THREE.Color, night: number): void
 }
 
 /** tex: تحميل صورة من public/assets/sec3-c1 (Game بيختار الخفيفة للموبايل الضعيف) */
@@ -650,14 +803,15 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
   }
   const m = (p: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ vertexColors: true, ...p })
   const mats: Record<Key, THREE.MeshBasicMaterial> = {
-    a: m({ map: load('house-a.webp') }),
-    b: m({ map: load('house-b.webp') }),
-    c: m({ map: load('house-c.webp') }),
-    mash: m({ map: load('mashrabiya.webp') }),
+    a: nightShader(m({ map: load('house-a.webp') }), 'house', LIT_HOUSE, glowMap([[82, 108, 260, 401, 0.9], [764, 108, 942, 401, 0.6], [423, 606, 602, 915, 1], [68, 1102, 274, 1391, 0.85], [750, 1102, 955, 1391, 1]])),
+    b: nightShader(m({ map: load('house-b.webp') }), 'house', LIT_HOUSE, glowMap([[419, 97, 604, 458, 0.9], [78, 588, 264, 962, 0.75], [760, 588, 945, 962, 1], [225, 1080, 799, 1536, 1.1]])),
+    c: nightShader(m({ map: load('house-c.webp') }), 'house', LIT_HOUSE, glowMap([[759, 90, 947, 417, 1], [77, 597, 266, 924, 0.9]])),
+    mash: nightShader(m({ map: load('mashrabiya.webp') }), 'mash', LIT_MASH),
     rail: m({ map: load('rail-blue.webp'), alphaTest: 0.4, side: THREE.DoubleSide }),
-    props: m({ map: load('props.webp'), alphaTest: 0.5, side: THREE.DoubleSide }),
+    props: nightShader(m({ map: load('props.webp'), alphaTest: 0.5, side: THREE.DoubleSide }), 'lamp', LIT_LAMP),
     stone: m({ map: load('wall-stone.webp'), side: THREE.DoubleSide }),
-    plain: m({ side: THREE.DoubleSide }),
+    plain: nightShader(m({ side: THREE.DoubleSide }), 'bulb', LIT_BULB),
+    spill: m({ map: spillTexture(), transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending, fog: false }),
     shadow: m({ color: 0x2a1c12, transparent: true, depthWrite: false, opacity: 0.2 }),
   }
   const root = new THREE.Group()
@@ -741,6 +895,11 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
     }
   }
   pick()
+  const sea1 = load('battle.webp')
+  sea1.wrapS = sea1.wrapT = THREE.ClampToEdgeWrapping
+  const fight = battle(sea1, mats.spill.map!)
+  root.add(fight.root)
+
   // نابليون ضيف شرف، مرة واحدة في اللفة: هو وبلكونته قطعة واحدة من الصورة المعتمدة (napoleon.webp) بنفس نسبها
   {
     const t = load('napoleon.webp')
@@ -761,6 +920,7 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
       line.offset.x -= dz / LINE
       wave.offset.y += dz / 8
       wave.offset.x += dt * 0.012
+      fight.update(dt)
       for (const g of blocks) {
         g.position.z += dz
         if (g.position.z > START_Z + BLOCK) g.position.z -= BLOCKS * BLOCK
@@ -768,8 +928,12 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
       pick()
     },
     lamps,
-    setTint(tint, haze) {
-      for (const [k, mat] of Object.entries(mats)) if (k !== 'shadow') mat.color.copy(tint)
+    setTint(tint, haze, night) {
+      nightLight.value = THREE.MathUtils.clamp((night - 0.12) / 0.5, 0, 1)
+      mats.spill.opacity = nightLight.value * 0.6
+      mats.spill.visible = nightLight.value > 0.01
+      fight.update(0)
+      for (const [k, mat] of Object.entries(mats)) if (k !== 'shadow' && k !== 'spill') mat.color.copy(tint)
       for (const k of ['a', 'b', 'c'] as const) mats[k].color.multiply(HOUSE_TONE)
       // الأرض أغمق وأدفى شوية من الصورة المفرودة، زي نور الشمس في الصورة المعتمدة
       floor.forEach((mat, i) => mat.color.copy(tint).multiply(i ? WALK_TONE : ROAD_TONE))

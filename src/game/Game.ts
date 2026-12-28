@@ -1081,7 +1081,7 @@ export class Game {
     this.sunLight.color.setRGB(1, 0.95, 0.81).multiply(tint)
     // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
     for (const m of facadeMaterials.values()) m.color.copy(tint)
-    this.harbor?.setTint(tint, fog)
+    this.harbor?.setTint(tint, fog, night)
     for (const [key, m] of spriteMaterials) {
       const file = key.replace('#soft', '')
       if (UNTINTED.includes(file)) continue
