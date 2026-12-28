@@ -439,44 +439,57 @@ begin
 end $$;
 
 -- ---------- لوحة المستر ----------
--- أعلى 3 لكل سنة في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي) بالاسم والموبايل، وكل الطلبة اللي دخلوا اللعبة
-create or replace function hg_teacher_report(p_password text, p_week date default null) returns jsonb
+-- كلمة السر الغلط بتوقّف أي دالة من دوال المستر (بتتنده من جواها بس، مش متاحة للموبايل)
+create or replace function hg_teacher_check(p_password text) returns void
 language plpgsql security definer set search_path = public, extensions as $$
-declare h text; wk date;
+declare h text;
 begin
   select value into h from app_config where key = 'teacher_password';
   if h is null or crypt(coalesce(p_password, ''), h) <> h then
     perform pg_sleep(1);
     raise exception 'wrong_password';
   end if;
+end $$;
+
+-- تقرير سنة واحدة (p_grade) في الأسبوع المطلوب (الافتراضي: الأسبوع الحالي). السنتين ما بيختلطوش:
+-- الجولات والإجابات بسنة الجولة، والنقاط بسنة النقاط، والطلبة بسنتهم الحالية. الأعطال بس مشتركة.
+drop function if exists hg_teacher_report(text, date);
+create or replace function hg_teacher_report(p_password text, p_week date default null, p_grade text default 'bac2') returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare wk date;
+begin
+  perform hg_teacher_check(p_password);
+  if p_grade is null or p_grade not in ('bac2', 'sec3') then raise exception 'bad_grade'; end if;
   wk := coalesce(p_week, hg_week_start(now()));
   return jsonb_build_object(
+    'grade', p_grade,
     'week_start', wk,
     'current_week', hg_week_start(now()),
     'weeks', (select coalesce(jsonb_agg(distinct week_start order by week_start desc), '[]') from weekly_best),
-    'players', (select coalesce(jsonb_object_agg(grade, n), '{}') from (
-        select grade, count(*) n from weekly_best where week_start = wk group by grade) p),
-    'students_total', (select count(*) from students),
-    -- كل الطلبة اللي دخلوا اللعبة (كل رقم موبايل مرة واحدة)، الأحدث لعبًا الأول
+    'students_total', (select count(*) from students where grade = p_grade),
+    -- كل طلبة السنة (كل رقم موبايل مرة واحدة)، الأحدث لعبًا الأول
     'students', (select coalesce(jsonb_agg(jsonb_build_object(
-          'name', st.name, 'phone', st.phone, 'grade', st.grade, 'joined', st.created_at,
+          'name', st.name, 'phone', st.phone, 'grade', st.grade, 'grade_set', st.grade_set, 'joined', st.created_at,
           'rounds', coalesce(r.n, 0), 'last', r.last, 'best_ever', coalesce(r.best, 0),
           'week_best', coalesce(wb.score, 0))
           order by r.last desc nulls last, st.created_at desc), '[]')
       from students st
       left join (
         select student_id, count(*) filter (where finished_at is not null) n, max(started_at) last, max(score) best
-        from rounds group by student_id
+        from rounds where grade = p_grade group by student_id
       ) r on r.student_id = st.id
-      left join weekly_best wb on wb.student_id = st.id and wb.grade = st.grade and wb.week_start = wk),
+      left join weekly_best wb on wb.student_id = st.id and wb.grade = p_grade and wb.week_start = wk
+      where st.grade = p_grade),
+    -- طالب اتنقل لسنة تانية بيخرج من ترتيب الأسبوع الحالي (زي hg_board)؛ الأسابيع اللي خلصت بتفضل زي ما كانت
     'top', (select coalesce(jsonb_agg(jsonb_build_object(
           'grade', t.grade, 'rank', t.rn, 'name', t.name, 'phone', t.phone, 'score', t.score, 'at', t.achieved_at)
-          order by t.grade, t.rn), '[]')
+          order by t.rn), '[]')
       from (
         select w.grade, st.name, st.phone, w.score, w.achieved_at,
-               row_number() over (partition by w.grade order by w.score desc, w.achieved_at) rn
+               row_number() over (order by w.score desc, w.achieved_at) rn
         from weekly_best w join students st on st.id = w.student_id
-        where w.week_start = wk
+        where w.week_start = wk and w.grade = p_grade
+          and (st.grade = w.grade or wk < hg_week_start(now()))
       ) t where t.rn <= 3),
     -- إحصائيات الأسبوع من الإجابات (السؤال اللي اتعرض ومتجاوبش مش محسوب، ولا الأسئلة التجريبية القديمة)
     'summary', (select jsonb_build_object(
@@ -484,15 +497,15 @@ begin
           'rounds', count(distinct r.id) filter (where r.finished_at is not null),
           'answered', count(a.idx) filter (where a.ok is not null),
           'correct', count(a.idx) filter (where a.ok))
-      from rounds r left join answers a on a.round_id = r.id and a.question_id ~ '^u[0-9]+-l[0-9]+-'
-      where hg_week_start(r.started_at) = wk),
-    -- لكل درس (u1-l1 ...): عدد الإجابات والصح
+      from rounds r left join answers a on a.round_id = r.id and a.question_id ~ '^[uc][0-9]+-l[0-9]+-'
+      where r.grade = p_grade and hg_week_start(r.started_at) = wk),
+    -- لكل درس (u1-l1 في تانية، c1-l1 في تالتة): عدد الإجابات والصح
     'lessons', (select coalesce(jsonb_agg(jsonb_build_object('lesson', l, 'answered', n, 'correct', c) order by l), '[]')
       from (
-        select substring(a.question_id from '^(u[0-9]+-l[0-9]+)-') l, count(*) n, count(*) filter (where a.ok) c
+        select substring(a.question_id from '^([uc][0-9]+-l[0-9]+)-') l, count(*) n, count(*) filter (where a.ok) c
         from answers a join rounds r on r.id = a.round_id
-        where hg_week_start(r.started_at) = wk and a.ok is not null
-        group by 1 having substring(a.question_id from '^(u[0-9]+-l[0-9]+)-') is not null
+        where r.grade = p_grade and hg_week_start(r.started_at) = wk and a.ok is not null
+        group by 1 having substring(a.question_id from '^([uc][0-9]+-l[0-9]+)-') is not null
       ) x),
     -- أكتر 10 أسئلة اتغلط فيها (اتجاوبت 5 مرات على الأقل)، ومعاها أكتر إجابة غلط اتختارت
     'hard', (select coalesce(jsonb_agg(jsonb_build_object(
@@ -502,7 +515,7 @@ begin
       from (
         select a.question_id id, count(*) n, count(*) filter (where not a.ok) w
         from answers a join rounds r on r.id = a.round_id join questions aq on aq.id = a.question_id and aq.active
-        where hg_week_start(r.started_at) = wk and a.ok is not null
+        where r.grade = p_grade and hg_week_start(r.started_at) = wk and a.ok is not null
         group by a.question_id
         having count(*) >= 5 and count(*) filter (where not a.ok) > 0
         order by count(*) filter (where not a.ok)::numeric / count(*) desc, count(*) desc
@@ -512,7 +525,7 @@ begin
       left join lateral (
         select a.chosen, count(*) k
         from answers a join rounds r on r.id = a.round_id
-        where a.question_id = h.id and hg_week_start(r.started_at) = wk and a.ok = false and a.chosen is not null
+        where a.question_id = h.id and r.grade = p_grade and hg_week_start(r.started_at) = wk and a.ok = false and a.chosen is not null
         group by a.chosen order by count(*) desc, a.chosen limit 1
       ) tw on true),
     -- الأعطال الفنية اللي اتسجلت في الأسبوع (من غير أي بيانات عن الطالب)، الأكتر تكرارًا الأول
@@ -530,6 +543,16 @@ begin
         group by msg order by count(*) desc, max(at) desc limit 30
       ) e)
   );
+end $$;
+
+-- زرار «صحّح السنة»: بينقل الطالب لسنته الصح. نقاطه وجولاته القديمة بتفضل محفوظة في سنتها.
+create or replace function hg_teacher_set_grade(p_password text, p_phone text, p_grade text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform hg_teacher_check(p_password);
+  if p_grade is null or p_grade not in ('bac2', 'sec3') then raise exception 'bad_grade'; end if;
+  update students set grade = p_grade, grade_set = true where phone = p_phone;
+  if not found then raise exception 'no_student'; end if;
 end $$;
 
 -- كلمة سر لوحة المستر: بتتعمل من SQL Editor بس (مش متاحة للموبايل):
@@ -561,5 +584,6 @@ grant execute on function
   hg_shop_equip(uuid, text, text),
   hg_log_error(text, text, text, text),
   hg_board(uuid),
-  hg_teacher_report(text, date)
+  hg_teacher_report(text, date, text),
+  hg_teacher_set_grade(text, text, text)
 to anon;

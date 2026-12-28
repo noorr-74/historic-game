@@ -1,6 +1,6 @@
 // لوحة المستر: ملء الشاشة، وكل قسم ليه زرار في القايمة اللي على الشمال (ملخص الأسبوع، الطلبة + Excel، الدروس، الأسئلة، الأعطال).
 // محمية بكلمة سر بتتعمل من SQL Editor (hg_admin_set_teacher_password)، والتحقق منها على السيرفر.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { installDomGuard } from '../dom-guard'
 import './teacher.css'
@@ -8,19 +8,28 @@ import './teacher.css'
 const URL_ = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '')
 const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 const PW_KEY = 'hg.teacher.pw'
+const GRADE_KEY = 'hg.teacher.grade'
 
-const GRADES: Record<string, string> = { bac2: 'تانية بكالوريا', sec3: 'تالتة ثانوي' }
-// أسماء الدروس زي ملفات المستر (المفتاح = أول رقم السؤال)
-const LESSONS: Record<string, string> = {
-  'u1-l1': 'بناء الدولة المصرية',
-  'u1-l2': 'الدولة المصرية القديمة ومقاومة الاحتلال',
-  'u1-l3': 'التحولات الكبرى في مصر (العصر الوسيط)',
-  'u1-l4': 'التحولات الكبرى في مصر في العصر الحديث',
+type Grade = 'bac2' | 'sec3'
+const GRADES: Record<Grade, string> = { bac2: 'تانية بكالوريا', sec3: 'تالتة ثانوي' }
+const otherGrade = (g: Grade): Grade => (g === 'bac2' ? 'sec3' : 'bac2')
+// أسماء الدروس زي ملفات المستر (المفتاح = أول رقم السؤال). درس من غير اسم هنا بيظهر برقمه.
+const LESSONS: Record<Grade, Record<string, string>> = {
+  bac2: {
+    'u1-l1': 'بناء الدولة المصرية',
+    'u1-l2': 'الدولة المصرية القديمة ومقاومة الاحتلال',
+    'u1-l3': 'التحولات الكبرى في مصر (العصر الوسيط)',
+    'u1-l4': 'التحولات الكبرى في مصر في العصر الحديث',
+  },
+  sec3: {},
 }
-const gradeName = (g: string): string => GRADES[g] ?? g
+const lessonName = (g: Grade, id: string): string => {
+  const m = /^([uc])(\d+)-l(\d+)/.exec(id)
+  if (!m) return ''
+  return LESSONS[g][m[0]] ?? `${m[1] === 'c' ? 'الفصل' : 'الوحدة'} ${m[2]}، الدرس ${m[3]}`
+}
 
 interface TopRow {
-  grade: string
   rank: number
   name: string
   phone: string
@@ -30,7 +39,9 @@ interface TopRow {
 interface StudentRow {
   name: string
   phone: string
-  grade: string
+  grade: Grade
+  /** false = لسه ما اختارش سنته، ومحسوب على تانية مؤقتًا */
+  grade_set: boolean
   joined: string
   rounds: number
   last: string | null
@@ -67,10 +78,10 @@ interface Report {
   summary: { students: number; rounds: number; answered: number; correct: number }
   lessons: LessonRow[]
   hard: HardRow[]
+  grade: Grade
   week_start: string
   current_week: string
   weeks: string[]
-  players: Record<string, number>
   students_total: number
   top: TopRow[]
   students: StudentRow[]
@@ -78,19 +89,21 @@ interface Report {
 
 class WrongPassword extends Error {}
 
-async function fetchReport(password: string, week: string | null): Promise<Report> {
-  const res = await fetch(`${URL_}/rest/v1/rpc/hg_teacher_report`, {
+async function teacherRpc(fn: string, args: Record<string, unknown>): Promise<string> {
+  const res = await fetch(`${URL_}/rest/v1/rpc/${fn}`, {
     method: 'POST',
     headers: { apikey: KEY_!, Authorization: `Bearer ${KEY_}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ p_password: password, p_week: week }),
+    body: JSON.stringify(args),
   })
   const body = await res.text()
   if (!res.ok) {
     if (body.includes('wrong_password')) throw new WrongPassword()
     throw new Error(body)
   }
-  return JSON.parse(body) as Report
+  return body
 }
+const fetchReport = async (password: string, week: string | null, grade: Grade): Promise<Report> =>
+  JSON.parse(await teacherRpc('hg_teacher_report', { p_password: password, p_week: week, p_grade: grade })) as Report
 
 // ---------- التواريخ (بأرقام إنجليزي، بتوقيت القاهرة) ----------
 const DAY = 86_400_000
@@ -108,7 +121,7 @@ const fmtDate = (ts: string): string =>
 const pct = (part: number, all: number): number => (all ? Math.round((part / all) * 100) : 0)
 const num = (n: number): string => n.toLocaleString('en-US')
 
-// ملف Excel: صفحة واحدة فيها كل الطلبة (مش أعلى 3 بس)، مرتبين بنقاط الأسبوع ده من الأعلى
+// ملف Excel: صفحة واحدة فيها كل طلبة السنة المفتوحة (مش أعلى 3 بس)، مرتبين بنقاط الأسبوع ده من الأعلى
 async function downloadExcel(r: Report): Promise<void> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser')
   const bold = (value: string) => ({ value, fontWeight: 'bold' as const })
@@ -120,7 +133,7 @@ async function downloadExcel(r: Report): Promise<void> {
     { value: i + 1 },
     { value: st.name },
     { value: st.phone },
-    { value: gradeName(st.grade) },
+    { value: GRADES[st.grade] },
     { value: st.week_best },
     { value: st.best_ever },
     { value: st.rounds },
@@ -130,11 +143,11 @@ async function downloadExcel(r: Report): Promise<void> {
   await writeXlsxFile([
     {
       data: [head, ...rows],
-      sheet: 'كل الطلبة',
+      sheet: GRADES[r.grade],
       rightToLeft: true,
       columns: [{ width: 6 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 12 }, { width: 14 }, { width: 14 }],
     },
-  ]).toFile(`الطلبة ${r.week_start}.xlsx`)
+  ]).toFile(`طلبة ${GRADES[r.grade]} ${r.week_start}.xlsx`)
 }
 
 // ---------- الأقسام (القسم المفتوح في الرابط، فتحديث الصفحة ما بيرجّعش للأول) ----------
@@ -148,14 +161,16 @@ const SECTIONS: { id: Section; title: string; icon: string }[] = [
 ]
 const readSection = (): Section => SECTIONS.find((s) => s.id === location.hash.slice(1))?.id ?? 'week'
 
+const savedGrade = (): Grade => (sessionStorage.getItem(GRADE_KEY) === 'sec3' ? 'sec3' : 'bac2')
+
 function Panel() {
   const [pw, setPw] = useState(() => sessionStorage.getItem(PW_KEY) ?? '')
   const [typed, setTyped] = useState('')
-  const [week, setWeek] = useState<string | null>(null)
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [search, setSearch] = useState('')
+  const [fixing, setFixing] = useState<StudentRow | null>(null)
   const [section, setSection] = useState<Section>(readSection)
 
   useEffect(() => {
@@ -164,12 +179,13 @@ function Panel() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const load = useCallback(async (password: string, w: string | null) => {
+  const load = useCallback(async (password: string, w: string | null, g: Grade) => {
     setBusy(true)
     setError('')
     try {
-      const r = await fetchReport(password, w)
+      const r = await fetchReport(password, w, g)
       sessionStorage.setItem(PW_KEY, password)
+      sessionStorage.setItem(GRADE_KEY, r.grade)
       setPw(password)
       setReport(r)
     } catch (e) {
@@ -188,9 +204,9 @@ function Panel() {
   }, [])
 
   useEffect(() => {
-    if (pw) void load(pw, week)
+    if (pw) void load(pw, null, savedGrade())
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [week])
+  }, [])
 
   if (!URL_ || !KEY_) return <div className="t-card">السيرفر مش متظبط (VITE_SUPABASE_URL).</div>
 
@@ -200,7 +216,7 @@ function Panel() {
         className="t-card t-login"
         onSubmit={(e) => {
           e.preventDefault()
-          if (typed) void load(typed, week)
+          if (typed) void load(typed, null, savedGrade())
         }}
       >
         <h1>لوحة المستر</h1>
@@ -221,9 +237,19 @@ function Panel() {
       <main className="t-main">
         <header className="t-bar">
           <h1>{SECTIONS.find((s) => s.id === section)!.title}</h1>
+          {/* السنة المعلّمة هي سنة الأرقام المعروضة فعلًا، فلو التحميل فشل ما يحصلش لخبطة. الأعطال مشتركة. */}
+          {section !== 'errors' && (
+            <div className="t-grades" role="group" aria-label="السنة">
+              {(Object.keys(GRADES) as Grade[]).map((g) => (
+                <button key={g} aria-pressed={g === report.grade} disabled={busy} onClick={() => g !== report.grade && void load(pw, report.week_start, g)}>
+                  {GRADES[g]}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="t-week">
             <label htmlFor="week">الأسبوع</label>
-            <select id="week" value={report.week_start} onChange={(e) => setWeek(e.target.value)} disabled={busy}>
+            <select id="week" value={report.week_start} onChange={(e) => void load(pw, e.target.value, report.grade)} disabled={busy}>
               {weeks.map((w) => (
                 <option key={w} value={w}>
                   {weekLabel(w)}
@@ -237,10 +263,17 @@ function Panel() {
           {error && <p className="t-error">{error}</p>}
           {section === 'week' && <WeekSummary report={report} />}
           {section === 'students' && (
-            <AllStudents rows={report.students} search={search} onSearch={setSearch} busy={busy} onExcel={() => void downloadExcel(report)} />
+            <AllStudents
+              rows={report.students}
+              search={search}
+              onSearch={setSearch}
+              busy={busy}
+              onExcel={() => void downloadExcel(report)}
+              onFixGrade={setFixing}
+            />
           )}
-          {section === 'lessons' && <Lessons rows={report.lessons} />}
-          {section === 'hard' && <HardQuestions rows={report.hard} />}
+          {section === 'lessons' && <Lessons rows={report.lessons} grade={report.grade} />}
+          {section === 'hard' && <HardQuestions rows={report.hard} grade={report.grade} />}
           {section === 'errors' && <TechErrors rows={report.errors} />}
         </div>
       </main>
@@ -269,32 +302,40 @@ function Panel() {
           خروج
         </button>
       </aside>
+      {fixing && (
+        <FixGrade
+          student={fixing}
+          password={pw}
+          onClose={() => setFixing(null)}
+          onDone={() => {
+            setFixing(null)
+            void load(pw, report.week_start, report.grade)
+          }}
+        />
+      )}
     </div>
   )
 }
 
 function WeekSummary({ report }: { report: Report }) {
-  const grades = Object.keys(GRADES).filter((g) => g === 'bac2' || report.top.some((t) => t.grade === g))
   return (
     <>
       <dl className="t-stats">
         <Stat label="طلبة لعبوا" value={num(report.summary.students)} />
         <Stat label="جولات خلصت" value={num(report.summary.rounds)} />
         <Stat label="إجابات صح" value={report.summary.answered ? `${pct(report.summary.correct, report.summary.answered)}%` : '-'} />
-        <Stat label="كل المسجلين" value={num(report.students_total)} />
+        <Stat label="كل المسجلين في السنة" value={num(report.students_total)} />
       </dl>
-      {grades.map((g) => (
-        <TopThree key={g} grade={g} rows={report.top.filter((t) => t.grade === g)} />
-      ))}
+      <TopThree grade={report.grade} rows={report.top} />
       <p className="t-note">عند التعادل في النقاط، الأسبق هو الأعلى. الأسبوع من السبت للجمعة بتوقيت القاهرة.</p>
     </>
   )
 }
 
-function TopThree({ grade, rows }: { grade: string; rows: TopRow[] }) {
+function TopThree({ grade, rows }: { grade: Grade; rows: TopRow[] }) {
   return (
     <div className="t-card">
-      <h2>أعلى 3 في الأسبوع: {gradeName(grade)}</h2>
+      <h2>أعلى 3 في الأسبوع: {GRADES[grade]}</h2>
       {rows.length === 0 ? (
         <p className="t-empty">محدش لعب في الأسبوع ده.</p>
       ) : (
@@ -339,18 +380,21 @@ function Stat(props: { label: string; value: string }) {
 }
 
 // نسبة الإجابات الصح في كل درس: أخضر من 75%، برتقالي من 50%، أحمر تحت كده
-function Lessons(props: { rows: LessonRow[] }) {
+function Lessons(props: { rows: LessonRow[]; grade: Grade }) {
+  // الدروس المعروفة حتى لو مالهاش إجابات، ومعاها أي درس جديد ليه إجابات
+  const ids = [...new Set([...Object.keys(LESSONS[props.grade]), ...props.rows.map((r) => r.lesson)])]
+  if (ids.length === 0) return <p className="t-card t-empty">لسه مفيش إجابات من طلبة {GRADES[props.grade]} في الأسبوع ده.</p>
   return (
     <>
       <ul className="t-lessons">
-        {Object.entries(LESSONS).map(([id, title], i) => {
+        {ids.map((id, i) => {
           const r = props.rows.find((x) => x.lesson === id)
           const p = r ? pct(r.correct, r.answered) : 0
           return (
             <li key={id} className="t-card">
               <div className="t-row">
                 <span>
-                  {i + 1}. {title}
+                  {i + 1}. {lessonName(props.grade, id)}
                 </span>
                 <b>{r ? `${p}%` : '-'}</b>
               </div>
@@ -501,7 +545,7 @@ function TechErrors(props: { rows: ErrorRow[] }) {
   )
 }
 
-function HardQuestions(props: { rows: HardRow[] }) {
+function HardQuestions(props: { rows: HardRow[]; grade: Grade }) {
   return (
     <div className="t-card">
       <h2>أكتر 10 أسئلة الطلبة غلطوا فيها</h2>
@@ -524,7 +568,7 @@ function HardQuestions(props: { rows: HardRow[] }) {
                   <small>(اتختارت {num(q.top_wrong_n)} من {num(q.answered)})</small>
                 </p>
               )}
-              <small>{LESSONS[q.id.slice(0, 5)] ?? ''}</small>
+              <small>{lessonName(props.grade, q.id)}</small>
             </li>
           ))}
         </ol>
@@ -533,8 +577,50 @@ function HardQuestions(props: { rows: HardRow[] }) {
   )
 }
 
-// كل الطلبة اللي دخلوا اللعبة: كل رقم موبايل مرة واحدة، الأحدث لعبًا الأول
-function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void; busy: boolean; onExcel(): void }) {
+// تأكيد نقل طالب اختار سنة غلط
+function FixGrade(props: { student: StudentRow; password: string; onClose(): void; onDone(): void }) {
+  const { student: st } = props
+  const to = otherGrade(st.grade)
+  const ref = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => ref.current?.showModal(), [])
+  const move = async (): Promise<void> => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await teacherRpc('hg_teacher_set_grade', { p_password: props.password, p_phone: st.phone, p_grade: to })
+      props.onDone()
+    } catch (e) {
+      console.warn(e)
+      setFailed(true)
+      setBusy(false)
+    }
+  }
+  return (
+    <dialog ref={ref} className="t-dialog" aria-labelledby="fix-title" onClose={props.onClose} onCancel={(e) => busy && e.preventDefault()}>
+      <h2 id="fix-title">
+        تنقل {st.name} إلى {GRADES[to]}؟
+      </h2>
+      <p>
+        هياخد أسئلة {GRADES[to]} وترتيبها، ومش هيظهر في ترتيب {GRADES[st.grade]} الأسبوع ده. نقاطه القديمة مش هتتمسح، ولو رجّعته هترجع معاه.
+      </p>
+      {failed && <p className="t-error">ما اتنقلش. اتأكد من النت وجرّب تاني.</p>}
+      <div className="t-dialog-row">
+        <button className="t-excel" disabled={busy} onClick={() => void move()}>
+          {busy ? 'لحظة…' : 'انقله'}
+        </button>
+        <button className="t-copy" disabled={busy} onClick={() => ref.current?.close()}>
+          إلغاء
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
+// كل طلبة السنة المفتوحة: كل رقم موبايل مرة واحدة، الأحدث لعبًا الأول
+function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: string): void; busy: boolean; onExcel(): void; onFixGrade(st: StudentRow): void }) {
+  const unset = props.rows.filter((r) => !r.grade_set).length
   const q = props.search.trim()
   const digits = q.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660)).replace(/\D/g, '')
   const rows = q
@@ -556,6 +642,7 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
         تنزيل Excel
       </button>
       </div>
+      {unset > 0 && <p className="t-note t-unset">{num(unset)} منهم لسه ما اختاروش سنتهم في اللعبة، ومحسوبين هنا مؤقتًا.</p>}
       {rows.length === 0 ? (
         <p className="t-empty">{q ? 'مفيش طالب بالاسم أو الرقم ده.' : 'لسه محدش اتسجل.'}</p>
       ) : (
@@ -574,7 +661,14 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
             <tbody>
               {rows.map((r) => (
                 <tr key={r.phone}>
-                  <td>{r.name}</td>
+                  <td>
+                    <div className="t-name">
+                      {r.name}
+                      <button disabled={props.busy} aria-label={`صحّح سنة ${r.name}`} onClick={() => props.onFixGrade(r)}>
+                        صحّح السنة
+                      </button>
+                    </div>
+                  </td>
                   <td>
                     <a dir="ltr" href={`tel:${r.phone}`}>{r.phone}</a>
                   </td>

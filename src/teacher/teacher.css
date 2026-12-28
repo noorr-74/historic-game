@@ -31,6 +31,9 @@ small { color: var(--soft); font-size: 13px; }
 .t-week { display: flex; align-items: center; gap: 10px; }
 .t-week label { font-size: 14px; color: var(--soft); }
 .t-week select { padding: 9px 12px; border-radius: 10px; border: 1px solid #aab7cf; background: #fff; color: var(--ink); font-size: 15px; }
+.t-grades { display: flex; gap: 4px; margin-inline-end: auto; padding: 4px; border-radius: 12px; background: var(--page); }
+.t-grades button { padding: 7px 18px; border: 0; border-radius: 9px; background: none; color: var(--soft); font-size: 15px; font-weight: 700; cursor: pointer; }
+.t-grades button[aria-pressed='true'] { background: var(--navy); color: #fff; opacity: 1; }
 .t-page { flex: 1; min-height: 0; overflow: auto; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; }
 .t-page > * { flex: none; }
 .t-page[aria-busy='true'] { opacity: 0.6; }
@@ -110,7 +113,19 @@ button:disabled { opacity: 0.55; cursor: default; }
 .t-tools .t-excel { margin-inline-start: auto; padding: 10px 20px; font-size: 16px; white-space: nowrap; }
 .t-scroll { flex: 1; min-height: 0; overflow: auto; }
 .t-all th { position: sticky; top: 0; background: #fff; }
+.t-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 14px; }
+.t-name button { padding: 4px 0; border: 0; background: none; color: #2450a4; font-size: 13px; cursor: pointer; }
+.t-name button:hover { text-decoration: underline; }
+.t-unset { flex: none; margin-bottom: 10px; }
 .t-all tbody tr:hover { background: #f5f8fc; }
+
+/* تأكيد نقل السنة */
+.t-dialog { width: min(420px, calc(100vw - 32px)); padding: 22px; border: 0; border-radius: 14px; color: var(--ink); }
+.t-dialog::backdrop { background: rgb(22 38 74 / 0.55); }
+.t-dialog p { margin: 0 0 16px; }
+.t-dialog-row { display: flex; gap: 10px; }
+.t-dialog-row .t-excel { flex: 1; }
+.t-dialog-row .t-copy { margin: 0; align-self: stretch; padding-inline: 22px; }
 
 .t-error { color: var(--bad); font-weight: 700; margin: 0; }
 .t-empty { margin: 0; color: var(--soft); }
@@ -127,6 +142,8 @@ button:disabled { opacity: 0.55; cursor: default; }
   .t-exit { flex: none; margin: 0 4px 0 0; padding: 0 8px; border: 0; font-size: 12px; text-decoration: underline; }
   .t-bar { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 14px; }
   h1 { font-size: 21px; }
+  .t-grades { margin: 0; }
+  .t-grades button { flex: 1; padding-inline: 6px; }
   .t-week select { flex: 1; min-width: 0; font-size: 16px; }
   .t-page { padding: 14px; gap: 12px; }
   .t-card { padding: 14px; }
