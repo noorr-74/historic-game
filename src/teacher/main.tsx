@@ -2,6 +2,7 @@
 // محمية بكلمة سر بتتعمل من SQL Editor (hg_admin_set_teacher_password)، والتحقق منها على السيرفر.
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { installDomGuard } from '../dom-guard'
 import './teacher.css'
 
 const URL_ = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '')
@@ -337,6 +338,8 @@ const GFX_AUDIO_FIX = '2026-12-26T21:59:00Z'
 const GFX_FIX = '2026-12-27T15:27:00Z'
 // صورة محمد علي اللي بترجع فاضية من المتصفح
 const ALI_FIX = '2026-12-28T16:45:00Z'
+// الترجمة التلقائية كانت بتوقّع اللعبة (dom-guard.ts)
+const TRANSLATE_FIX = '2026-12-28T16:53:00Z'
 /** مش عطل محتاج حل: اللعبة بتتصرف فيه لوحدها */
 const SELF_HEALED = 'self'
 /** الموبايل نفسه مش قادر، مش اللعبة: الطالب بيظهرله يعمل إيه */
@@ -351,6 +354,7 @@ const ERROR_KINDS: [RegExp, string, string, string?][] = [
   [/^webgl unavailable/, 'موبايل مش قادر يشغّل الرسومات', 'المتصفح قديم أو ذاكرة الموبايل مليانة. الطالب بيظهرله يعمل إيه، واللعبة بتفضل تحاول.', DEVICE],
   [/Error creating WebGL context/, 'اللعبة ما فتحتش عند الطالب', 'الموبايل رفض يفتح الرسومات فالصفحة كانت بتقع. دلوقتي اللعبة بتستنى وتفتح لوحدها.', GFX_FIX],
   [/WebViewJavascriptBridge/, 'رسالة من تطبيق تاني', 'الطالب فتح الرابط من جوه تطبيق (زي فيسبوك)، والخطأ من التطبيق نفسه. اللعبة ما اتأثرتش.', GFX_FIX],
+  [/^crash: .*(removeChild|insertBefore)/, 'الترجمة التلقائية وقّعت اللعبة', 'متصفح الطالب ترجم الصفحة لوحده وغيّر الكلام من ورا اللعبة. الترجمة اتقفلت على اللعبة، ولو حد ترجم بالعافية هتكمّل عادي.', TRANSLATE_FIX],
   [/^crash: /, 'اللعبة وقفت فجأة', 'خطأ في الكود، والطالب ظهرله زرار يفتح اللعبة تاني. ابعت التفاصيل للمبرمج.'],
   [/Failed to start the audio device/, 'الصوت ما اشتغلش على الآيفون', 'الآيفون بيرفض الصوت لو فيه مكالمة أو تطبيق تاني شغال. اللعبة نفسها كانت شغالة، وبقت تحاول تشغّل الصوت مع كل لمسة.', GFX_AUDIO_FIX],
   [/^audio still refused/, 'الموبايل فضل رافض يشغّل الصوت', 'غالبًا فيه مكالمة أو تطبيق تاني ماسك الصوت. الطالب لعب عادي من غير صوت.'],
@@ -549,4 +553,5 @@ function AllStudents(props: { rows: StudentRow[]; search: string; onSearch(v: st
   )
 }
 
+installDomGuard()
 createRoot(document.getElementById('root')!).render(<Panel />)
