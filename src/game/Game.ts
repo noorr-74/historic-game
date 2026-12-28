@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
+import { buildHarbor, type Harbor } from './harbor'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
 import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track, wasAway } from './graphics'
@@ -290,7 +291,7 @@ const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
 // ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
 const assetUrl = (file: string): string =>
-  file.startsWith('world/') || file.startsWith('round/') ? `/assets/${file}` : `/assets/cairo/${file}`
+  file.startsWith('world/') || file.startsWith('round/') || file.startsWith('sec3-c1/') ? `/assets/${file}` : `/assets/cairo/${file}`
 // العناصر اللي لازم تفضل واضحة بالليل (العملات والأسئلة والفانوس المضيء) لا تتلوّن بإضاءة المرحلة،
 // والعوائق تتلوّن نصف تلوين فقط حتى يشوفها اللاعب في الضلمة
 const UNTINTED = ['coin.webp', 'question-book.webp', 'round/lantern-glow.webp']
@@ -370,6 +371,11 @@ function moonTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
 }
+
+// عالم تالتة ثانوي (تحت التجربة): في التطوير بس، من رابط آخره ?world=harbor. ربطه بسنة الطالب بعد اعتماد المستخدم
+const HARBOR = import.meta.env.DEV && new URLSearchParams(location.search).get('world') === 'harbor'
+// ضباب البحر أزرق فاتح بدل الرملي بتاع القاهرة
+const SEA_HAZE = new THREE.Color(0xcfe6f0)
 
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
@@ -1009,6 +1015,7 @@ export class Game {
     const t = STAGES[index]
     ;[t.sky, t.fog, t.ground, t.sidewalk, t.tint, t.top, t.cloudLit, t.cloudShade].forEach((c, i) => {
       this.envTarget[i].set(c)
+      if (HARBOR && i === 1) this.envTarget[i].lerp(SEA_HAZE, 0.8 * (1 - t.night))
       if (instant) this.envCurrent[i].copy(this.envTarget[i])
     })
     this.envNumTarget = { hemi: t.hemi, sun: t.sun, night: t.night }
@@ -1047,6 +1054,7 @@ export class Game {
     this.sunLight.color.setRGB(1, 0.95, 0.81).multiply(tint)
     // المباني والعناصر المرسومة غير متأثرة بالإضاءة (صور)، فنلوّنها بلون إضاءة المرحلة
     for (const m of facadeMaterials.values()) m.color.copy(tint)
+    this.harbor?.setTint(tint, fog)
     for (const [key, m] of spriteMaterials) {
       const file = key.replace('#soft', '')
       if (UNTINTED.includes(file)) continue
@@ -1258,7 +1266,13 @@ export class Game {
   private backdrop: THREE.Mesh | null = null
   private playerShadow = buildShadow(1.4, 1.0, 0.05, 0.9)
 
+  private harbor: Harbor | null = null
   private buildWorld(): void {
+    if (HARBOR) {
+      this.harbor = buildHarbor((file) => loadWorld(assetUrl(`sec3-c1/${file}`)))
+      this.scene.add(this.harbor.root, this.playerShadow)
+      return
+    }
     // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة
     const groundTex = this.tileTexture('world/ground-cobble.webp', 4.2, 7.2)
     this.groundMat.map = groundTex
@@ -2018,6 +2032,7 @@ export class Game {
   private moveWorld(speed: number, dt: number): void {
     const dz = speed * dt
     for (const s of this.scrolls) s.tex.offset.y += dz / s.tile
+    this.harbor?.move(dz, dt)
     for (const o of this.obstacles) {
       o.mesh.position.z += dz
       if (o.vz && speed > 0) {
