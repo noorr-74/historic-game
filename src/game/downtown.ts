@@ -21,12 +21,21 @@ function texture(file: string, repeat = false): THREE.Texture {
   return t
 }
 
+// المتصفح رفض لوحة رسم (ذاكرة الموبايل مليانة): لون سادة بدل الرسمة، واللعبة تكمّل
+function plainTexture(color: number): THREE.Texture {
+  const t = new THREE.DataTexture(new Uint8Array([color >> 16, (color >> 8) & 255, color & 255, color ? 255 : 0]), 1, 1)
+  t.colorSpace = THREE.SRGBColorSpace
+  t.needsUpdate = true
+  return t
+}
+
 // علم مملكة مصر: أخضر، هلال أبيض جواه 3 نجوم (بيترسم بالكود)
-function flagTexture(): THREE.CanvasTexture {
+function flagTexture(): THREE.Texture {
   const c = document.createElement('canvas')
   c.width = 384
   c.height = 256
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return plainTexture(0x0c6b3a)
   const green = '#0c6b3a'
   g.fillStyle = green
   g.fillRect(0, 0, 384, 256)
@@ -64,11 +73,12 @@ const WARM = '255,190,96'
 const AMBER = '255,158,66'
 const PALE = '255,220,160'
 
-function glowTexture(lit: Lit[], arched = false): THREE.CanvasTexture {
+function glowTexture(lit: Lit[], arched = false): THREE.Texture {
   const c = document.createElement('canvas')
   c.width = 512
   c.height = 768
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return plainTexture(0)
   g.scale(0.5, 0.5)
   const path = (x0: number, y0: number, x1: number, y1: number): void => {
     g.beginPath()
@@ -135,10 +145,11 @@ function bulbMaterial(m: THREE.MeshBasicMaterial): THREE.MeshBasicMaterial {
 }
 
 // بقعة نور دافية على الرصيف قدام المحلات
-function spillTexture(): THREE.CanvasTexture {
+function spillTexture(): THREE.Texture {
   const c = document.createElement('canvas')
   c.width = c.height = 128
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return plainTexture(0)
   const r = g.createRadialGradient(64, 64, 4, 64, 64, 64)
   r.addColorStop(0, 'rgba(255,176,84,1)')
   r.addColorStop(0.5, 'rgba(255,160,70,0.42)')
@@ -196,10 +207,11 @@ function materials(): Record<MatKey, THREE.MeshBasicMaterial> {
 }
 
 // ورق شجر: لمسات فاتحة وغامقة بتتضرب في لون الشجرة
-function leafTexture(): THREE.CanvasTexture {
+function leafTexture(): THREE.Texture {
   const c = document.createElement('canvas')
   c.width = c.height = 256
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return plainTexture(0xb9b9b9)
   g.fillStyle = '#b9b9b9'
   g.fillRect(0, 0, 256, 256)
   const r = (i: number): number => Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1
@@ -1132,10 +1144,11 @@ const GATE_DEPTH = 5
 export const GATE_MIDDLE = GATE_DEPTH / 2
 
 // زخرفة نجوم إسلامية على فيروزي (متكررة)
-function starTexture(): THREE.CanvasTexture {
+function starTexture(): THREE.Texture {
   const c = document.createElement('canvas')
   c.width = c.height = 256
-  const g = c.getContext('2d')!
+  const g = c.getContext('2d')
+  if (!g) return plainTexture(0x1f7f86)
   g.fillStyle = '#1f7f86'
   g.fillRect(0, 0, 256, 256)
   const star = (x: number, y: number, r: number, k: number, n: number, fill: string, stroke: string, w: number): void => {
@@ -1181,7 +1194,8 @@ function signTexture(text: string): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace
   t.anisotropy = 8
   const draw = (): void => {
-    const g = c.getContext('2d')!
+    const g = c.getContext('2d')
+    if (!g) return
     g.fillStyle = '#12285c'
     g.fillRect(0, 0, 1024, 192)
     g.fillStyle = '#f7d57e'
