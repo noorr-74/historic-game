@@ -275,8 +275,7 @@ function brackets(b: Batch, xs: number[], y: number, d: number): void {
 }
 
 /** بلكونة بدرابزين أزرق؛ roof: عمودين وسقف فوقها */
-function balcony(b: Batch, x: number, y: number, w: number, roof = false): void {
-  const d = 0.95
+function balcony(b: Batch, x: number, y: number, w: number, roof = false, d = 0.95): void {
   const [l, r, h] = [x - w / 2, x + w / 2, 0.95]
   b.box(BLUE, w + 0.14, 0.2, d + 0.08, x, y, d / 2)
   brackets(b, w > 4 ? [l + 0.3, x, r - 0.3] : [l + 0.3, r - 0.3], y - 0.1, d)
@@ -300,6 +299,9 @@ function balcony(b: Batch, x: number, y: number, w: number, roof = false): void 
   }
   wallShadow(b, l, r + 0.3, y - 0.1, 1.2)
 }
+
+/** عمق بلكونة نابليون: أوسع من الباقي عشان يقف جواها */
+const GUEST_D = 1.6
 
 /** إطار حجر بارز حوالين قوس: صنجات واحدة طالعة وواحدة أقصر. cx,cy بالبكسل */
 function voussoirs(b: Batch, cx: number, cy: number, r0: number, r1: number, squash: number, y0: number, texBottom: number): void {
@@ -379,7 +381,7 @@ interface House {
   /** قد إيه طالع لقدام ناحية الطريق */
   out: number
   /** [نوع، الخانة 0-2، الدور، العرض] */
-  bays?: Array<['mash' | 'balcony' | 'loggia', number, number, number]>
+  bays?: Array<['mash' | 'balcony' | 'loggia' | 'guest', number, number, number]>
   awning?: boolean
   lanterns?: number[]
 }
@@ -432,9 +434,10 @@ function house(b: Batch, o: House): void {
     const x = colX(c)
     if (kind === 'mash') mashrabiya(b, x, y + 0.6, w, 3)
     else {
-      balcony(b, x, y + 0.2, w, kind === 'loggia')
+      balcony(b, x, y + 0.2, w, kind === 'loggia', kind === 'guest' ? GUEST_D : undefined)
+      if (kind === 'guest') continue
       if (kind === 'loggia') for (const k of [-1, 1]) planter(b, x + k * (w / 2 - 0.7), y + 0.32, 0.68, 0.9, k + c)
-      else if (o.out < 0.6) rug(b, x + 0.35, y + 1.3, 1.02, 0.95, 1.15, c % 2 ? [0xb5402f, 0xf0dcb0, 0x2f5d86] : [0x2f6f86, 0xf0dcb0, 0xc7862f])
+      else rug(b, x + 0.35, y + 1.3, 1.02, 0.95, 1.15, c % 2 ? [0xb5402f, 0xf0dcb0, 0x2f5d86] : [0x2f6f86, 0xf0dcb0, 0xc7862f])
     }
   }
   if (o.awning) awning(b, 0, 6.2, H0 + 0.05)
@@ -455,7 +458,7 @@ const ROWS: House[][] = [
   ],
   [
     { key: 'c', floors: 2, out: 0.1, bays: [['loggia', 1, 1, 4.8], ['mash', 0, 0, 2.6], ['balcony', 2, 0, 2.7]], lanterns: [-1.5, 1.5] },
-    { key: 'b', floors: 1, out: 0.6, bays: [['mash', 0, 0, 2.6], ['balcony', 2, 0, 2.7]], awning: true },
+    { key: 'b', floors: 1, out: 0.6, bays: [['mash', 0, 0, 2.6], ['guest', 2, 0, 2.7]], awning: true },
     { key: 'a', floors: 2, out: -0.3, bays: [['mash', 1, 0, 2.9], ['balcony', 0, 1, 2.7], ['mash', 2, 1, 2.6]], lanterns: [-1.35, 1.35] },
   ],
 ]
@@ -745,7 +748,11 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
   {
     const b = new Batch(false)
     const h = ROWS[PLAN[NAPOLEON]][1]
-    prop(b, 'napoleon', 7 - h.out - 0.75, WALK_Y + H0 + 0.7, -W * 1.5 + colX(2), 1.75)
+    // واقف جوه البلكونة: بمقاس الجنود (حوالي 2.1 بالقبعة)، نصه الفوقاني باين فوق السور وبنطلونه الأبيض من بين البرامق
+    const [x, y, z] = [7 - h.out - GUEST_D * 0.52, WALK_Y + H0 + 0.28, -W * 1.5 + colX(2) + 0.35]
+    b.box(0xe9e2d2, 0.4, 0.62, 0.26, x + 0.02, y + 0.31, z - 0.05, 0.3)
+    b.box(0x1d2740, 0.5, 0.3, 0.3, x + 0.02, y + 0.74, z - 0.05, 0.3)
+    prop(b, 'napoleon', x, y + 0.78, z + 0.12, 1.28, false, 0.25)
     blocks[NAPOLEON].add(b.build(mats))
   }
 
