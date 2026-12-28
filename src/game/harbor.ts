@@ -7,10 +7,10 @@ import * as THREE from 'three'
 export const BLOCK = 24
 const BLOCKS = 10 // زوجي عشان النسختين يفضلوا بالتبادل بعد اللف
 const START_Z = 42
-const VARIANTS = 2
+const VARIANTS = 5
 const NEAR_Z = -34
 
-type Key = 'a' | 'b' | 'c' | 'mash' | 'rail' | 'stone' | 'plain' | 'shadow'
+type Key = 'a' | 'b' | 'c' | 'mash' | 'rail' | 'stone' | 'plain' | 'props' | 'shadow'
 type Pt = THREE.Vector3
 const V = (x: number, y: number, z: number): Pt => new THREE.Vector3(x, y, z)
 const ZERO = [0, 0, 0, 0, 0, 0, 0, 0]
@@ -107,17 +107,40 @@ const move = (x: number, y: number, z: number, sx = 1, sy = sx, sz = sx, ry = 0,
   new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), V(sx, sy, sz))
 
 // الأشكال المشتركة بتتعمل أول مرة بس (عشان الملف ما يعملش حاجة لطالب تانية)
-let made: { box: THREE.BufferGeometry; disc: THREE.BufferGeometry; cyl: THREE.BufferGeometry; post: THREE.BufferGeometry } | null = null
+let made: { box: THREE.BufferGeometry; disc: THREE.BufferGeometry; cyl: THREE.BufferGeometry; leaf: THREE.BufferGeometry; jar: THREE.BufferGeometry } | null = null
 function shapes(): NonNullable<typeof made> {
   return (made ??= {
     box: new THREE.BoxGeometry(1, 1, 1),
     disc: new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2),
     cyl: new THREE.CylinderGeometry(1, 1, 1, 8),
-    post: new THREE.LatheGeometry(
-      [[0.24, 0], [0.24, 0.14], [0.14, 0.26], [0.16, 0.6], [0.07, 0.8], [0.055, 2.7], [0.12, 2.8], [0.05, 2.9], [0.15, 3]].map(([x, y]) => new THREE.Vector2(x, y)),
-      7,
-    ),
+    leaf: new THREE.IcosahedronGeometry(1, 0),
+    jar: new THREE.LatheGeometry([[0.2, 0], [0.36, 0.22], [0.4, 0.45], [0.33, 0.68], [0.17, 0.82], [0.24, 0.95], [0.24, 1]].map(([x, y]) => new THREE.Vector2(x, y)), 11),
   })
+}
+
+// ---------- عناصر من الصورة المعتمدة (props.webp، 2048×1024) ----------
+// كل عنصر لوح واقف وشه للكاميرا، متجمع مع باقي الحتة في رسمة واحدة. [شمال، فوق، عرض، ارتفاع] بالبكسل
+const PROPS = {
+  palm: [8, 8, 542, 1000],
+  lamp: [564, 8, 130, 1000],
+  soldier: [708, 8, 169, 700],
+  napoleon: [708, 718, 260, 298],
+  ship: [982, 8, 315, 540],
+  barrels: [982, 560, 421, 300],
+  fisher: [1417, 8, 446, 620],
+  basket: [1490, 421, 373, 207],
+  boat: [1417, 650, 472, 330],
+} satisfies Record<string, [number, number, number, number]>
+type Prop = keyof typeof PROPS
+/** x,z مكان القاعدة. h: الارتفاع في العالم. flip: معكوس. ry: ميل ناحية الطريق */
+function prop(b: Batch, name: Prop, x: number, y: number, z: number, h: number, flip = false, ry = 0, shade = 1): void {
+  const [px, py, pw, ph] = PROPS[name]
+  const w = (h * pw) / ph
+  const [u0, u1] = [px / 2048, (px + pw) / 2048]
+  const [v0, v1] = [1 - (py + ph) / 1024, 1 - py / 1024]
+  const [l, k] = flip ? [u1, u0] : [u0, u1]
+  const [cx, cz] = [(Math.cos(ry) * w) / 2, (-Math.sin(ry) * w) / 2]
+  b.quad('props', [V(x - cx, y, z - cz), V(x + cx, y, z + cz), V(x + cx, y + h, z + cz), V(x - cx, y + h, z - cz)], [l, v0, k, v0, k, v1, l, v1], [shade * 0.9, shade * 0.9, shade, shade])
 }
 
 // ---------- البيوت ----------
@@ -225,7 +248,7 @@ const groundShadow = (b: Batch, x: number, y: number, z: number, rx: number, rz 
 
 /** مشربية خشب مقفولة طالعة من الحيطة */
 function mashrabiya(b: Batch, x: number, y: number, w: number, h = 2.7): void {
-  const d = 1.05
+  const d = 0.8
   const [l, r] = [x - w / 2, x + w / 2]
   const n = Math.max(1, Math.round(w / 0.9)) / 3
   b.quad('mash', [V(l, y, d), V(r, y, d), V(r, y + h, d), V(l, y + h, d)], [0, 0, n, 0, n, 1, 0, 1], 1.05)
@@ -253,7 +276,7 @@ function brackets(b: Batch, xs: number[], y: number, d: number): void {
 
 /** بلكونة بدرابزين أزرق؛ roof: عمودين وسقف فوقها */
 function balcony(b: Batch, x: number, y: number, w: number, roof = false): void {
-  const d = 1.15
+  const d = 0.95
   const [l, r, h] = [x - w / 2, x + w / 2, 0.95]
   b.box(BLUE, w + 0.14, 0.2, d + 0.08, x, y, d / 2)
   brackets(b, w > 4 ? [l + 0.3, x, r - 0.3] : [l + 0.3, r - 0.3], y - 0.1, d)
@@ -278,6 +301,52 @@ function balcony(b: Batch, x: number, y: number, w: number, roof = false): void 
   wallShadow(b, l, r + 0.3, y - 0.1, 1.2)
 }
 
+/** إطار حجر بارز حوالين قوس: صنجات واحدة طالعة وواحدة أقصر. cx,cy بالبكسل */
+function voussoirs(b: Batch, cx: number, cy: number, r0: number, r1: number, squash: number, y0: number, texBottom: number): void {
+  if (b.low) return
+  const N = 9
+  const X = (px: number): number => (px - TW / 2) * PX
+  const Y = (py: number): number => y0 + (texBottom - py) * PX
+  for (let i = 0; i < N; i++) {
+    const [p, q] = [(i / N) * Math.PI + 0.02, ((i + 1) / N) * Math.PI - 0.02]
+    const at = (a: number, rr: number, z: number): Pt => V(X(cx + Math.cos(a) * rr), Y(cy - Math.sin(a) * rr * squash), z)
+    const out = i === 4 ? r1 + 14 : r1
+    const z = i === 4 ? 0.2 : i % 2 ? 0.1 : 0.14
+    const c = i % 2 ? 0xf6e6cb : LIME
+    b.quad('plain', [at(p, r0, z), at(p, out, z), at(q, out, z), at(q, r0, z)], ZERO, 1, c)
+    b.quad('plain', [at(p, out, z), at(p, out, 0), at(q, out, 0), at(q, out, z)], ZERO, 1.08, c)
+    b.quad('plain', [at(q, r0, z), at(q, r0, 0), at(p, r0, 0), at(p, r0, z)], ZERO, 0.6, c)
+  }
+}
+
+/** زرع في حوض على سور البلكونة أو قدام الباب */
+function planter(b: Batch, x: number, y: number, z: number, w: number, seed: number): void {
+  if (b.low) return
+  b.box(0x9a5f3a, w, 0.24, 0.3, x, y + 0.12, z)
+  const n = Math.round(w / 0.2)
+  for (let i = 0; i < n; i++) {
+    const [a, k] = [seed + i * 2.4, 0.22 + 0.09 * Math.sin(seed * 3 + i * 1.7)]
+    const px = x - w / 2 + (w * (i + 0.5)) / n
+    b.add(shapes().leaf, [0x5d9a3a, 0x77b04a, 0x4b8433][i % 3], move(px, y + 0.3 + k * 0.4, z, k, k * 1.1, k, a, 0.3 * Math.sin(a)))
+    if (i % 3 === 1) b.add(shapes().leaf, 0xe2557a, move(px, y + 0.42 + k * 0.6, z + 0.1, 0.09, 0.09, 0.09))
+  }
+}
+
+/** قماش منشور على السور: سجادة مخططة */
+function rug(b: Batch, x: number, y: number, z: number, w: number, h: number, colors: number[]): void {
+  if (b.low) return
+  const n = 7
+  for (let i = 0; i < n; i++) {
+    const [t, d] = [y - (h * i) / n, y - (h * (i + 1)) / n]
+    b.quad('plain', [V(x - w / 2, d, z + 0.03), V(x + w / 2, d, z + 0.03), V(x + w / 2, t, z + 0.03), V(x - w / 2, t, z + 0.03)], ZERO, 1, colors[i % colors.length])
+  }
+}
+
+function jar(b: Batch, x: number, y: number, z: number, h: number, color = 0xc9773f): void {
+  groundShadow(b, x, y, z, h * 0.42)
+  b.add(shapes().jar, color, move(x, y, z, h))
+}
+
 function awning(b: Batch, x: number, w: number, y: number): void {
   const [d, drop] = [1.9, 0.85]
   const n = Math.round(w / 0.46)
@@ -293,7 +362,7 @@ function awning(b: Batch, x: number, w: number, y: number): void {
     const sx = x + (s * w) / 2
     if (!b.low) b.add(shapes().box, 0x8a5c34, move(sx - s * 0.1, y - 1.15, 0.85, 0.09, 0.09, 2.1, 0, 0.5))
   }
-  wallShadow(b, x - w / 2, x + w / 2 + 0.3, y - 0.15, 1.7)
+  wallShadow(b, x - w / 2, x + w / 2 + 0.3, y - 0.1, 0.55)
 }
 
 function lantern(b: Batch, x: number, y: number): void {
@@ -328,6 +397,7 @@ function house(b: Batch, o: House): void {
     const [za, zb] = s > 0 ? [0, -D] : [-D, 0]
     b.quad('c', [V(x, 0, za), V(x, 0, zb), V(x, H, zb), V(x, H, za)], [0.33, 0.68, 0.67, 0.68, 0.67, 0.97, 0.33, 0.97], s < 0 ? 0.96 : 0.8, o.key === 'c' ? 0xffffff : 0xfbe9cf)
   }
+  if (!b.low) for (let f = 0; f < o.floors; f++) for (let i = 0; i < Math.floor(FLOOR / 0.62) + 5; i++) b.box(i % 2 ? 0xf7ead3 : LIME, 0.05, 0.52, i % 2 ? 0.36 : 0.56, W / 2 + 0.01, f * FLOOR + 0.34 + i * 0.62, i % 2 ? -0.2 : -0.3)
   for (let f = 0; f < o.floors; f++) b.box(LIME, W + 0.12, 0.17, 0.24, 0, H0 + f * FLOOR, 0.06)
   // كرنيش بدرجتين، وسور السطح
   b.box(LIME, W + 0.3, 0.2, 0.7, 0, H + 0.02, 0)
@@ -340,103 +410,141 @@ function house(b: Batch, o: House): void {
     else for (let i = 0; i < 12; i++) b.box(LIME, 0.2, 0.2, 0.42, -W / 2 + 0.33 + i * 0.667, H - 0.16, 0.18)
   }
   wallShadow(b, -W / 2, W / 2, H - 0.05, 0.7)
+  // إطارات الأقواس، وحجارة الأركان، وعتبات الأبواب
+  if (o.key === 'a') for (const cx of [171, 512, 853]) voussoirs(b, cx, 1217, 116, 160, 1.02, 0, TH)
+  if (o.key === 'b') {
+    voussoirs(b, 512, 1209, 290, 342, 0.5, 0, TH)
+    for (let f = 0; f < o.floors; f++) for (const cx of [171, 512, 853]) voussoirs(b, cx, f ? 178 : 670, 94, 126, 1, H0 + f * FLOOR, f ? MID_Y : GROUND_Y)
+  }
+  if (!b.low) {
+    for (const s of [-1, 1])
+      for (let i = 0; i < Math.floor(H / 0.62); i++) b.box(i % 2 ? 0xf7ead3 : LIME, i % 2 ? 0.42 : 0.62, 0.54, 0.12, s * (W / 2 - (i % 2 ? 0.18 : 0.28)), 0.34 + i * 0.62, 0.04)
+    b.box(0xd9c3a0, W, 0.42, 0.16, 0, 0.21, 0.04)
+    if (o.key !== 'b') {
+      b.box(0xe9d8ba, 2.3, 0.16, 0.8, 0, 0.08, 0.4)
+      b.box(0xe9d8ba, 2, 0.16, 0.5, 0, 0.24, 0.25)
+    }
+  }
+  // تعتيم خفيف تحت، زي الصورة
+  if (o.key !== 'b') for (const h of [1.3, 0.6]) b.quad('shadow', [V(-W / 2, 0, 0.012), V(W / 2, 0, 0.012), V(W / 2, h, 0.012), V(-W / 2, h, 0.012)], ZERO)
   for (const [kind, c, f, w] of o.bays ?? []) {
     const y = H0 + f * FLOOR
-    if (kind === 'mash') mashrabiya(b, colX(c), y + 0.75, w)
-    else balcony(b, colX(c), y + 0.2, w, kind === 'loggia')
+    const x = colX(c)
+    if (kind === 'mash') mashrabiya(b, x, y + 0.6, w, 3)
+    else {
+      balcony(b, x, y + 0.2, w, kind === 'loggia')
+      if (kind === 'loggia') for (const k of [-1, 1]) planter(b, x + k * (w / 2 - 0.7), y + 0.32, 0.68, 0.9, k + c)
+      else if (o.out < 0.6) rug(b, x + 0.35, y + 1.3, 1.02, 0.95, 1.15, c % 2 ? [0xb5402f, 0xf0dcb0, 0x2f5d86] : [0x2f6f86, 0xf0dcb0, 0xc7862f])
+    }
   }
-  if (o.awning) awning(b, 0, 5.6, H0 + 0.05)
+  if (o.awning) awning(b, 0, 6.2, H0 + 0.05)
   for (const x of o.lanterns ?? []) lantern(b, x, 3)
 }
 
 // ترتيب البيوت: 3 تصميمات بس، والاختلاف من الارتفاع والبروز والحاجات البارزة
 const ROWS: House[][] = [
   [
-    { key: 'b', floors: 2, out: 0.5, bays: [['mash', 2, 1, 2.5], ['balcony', 0, 0, 2.7]], awning: true },
-    { key: 'a', floors: 1, out: -0.3, bays: [['loggia', 1, 0, 4.4]], lanterns: [-1.35, 1.35] },
-    { key: 'c', floors: 2, out: 0.2, bays: [['mash', 0, 0, 2.5], ['balcony', 2, 1, 2.6]], lanterns: [1.7] },
+    { key: 'b', floors: 2, out: 0.6, bays: [['mash', 2, 1, 2.6], ['loggia', 1, 0, 4.6]], awning: true },
+    { key: 'a', floors: 1, out: -0.5, bays: [['loggia', 1, 0, 5.2]], lanterns: [-1.35, 1.35] },
+    { key: 'c', floors: 2, out: 0.3, bays: [['mash', 0, 0, 2.6], ['balcony', 2, 1, 2.7]], lanterns: [-1.5, 1.5] },
   ],
   [
-    { key: 'a', floors: 2, out: 0.35, bays: [['mash', 0, 0, 2.6], ['mash', 2, 1, 2.6]], lanterns: [-1.35, 1.35] },
-    { key: 'c', floors: 1, out: -0.3, bays: [['balcony', 0, 0, 2.6]], lanterns: [-1.7] },
-    { key: 'b', floors: 2, out: 0.1, bays: [['loggia', 1, 1, 4.4], ['balcony', 1, 0, 2.7]], awning: true },
+    { key: 'a', floors: 2, out: 0.5, bays: [['mash', 0, 0, 2.7], ['mash', 2, 1, 2.7], ['balcony', 2, 0, 2.8]], lanterns: [-1.35, 1.35] },
+    { key: 'c', floors: 1, out: -0.5, bays: [['balcony', 0, 0, 2.7], ['mash', 2, 0, 2.5]], lanterns: [-1.5] },
+    { key: 'b', floors: 2, out: 0.2, bays: [['loggia', 1, 1, 5], ['balcony', 1, 0, 2.8]], awning: true },
+  ],
+  [
+    { key: 'c', floors: 2, out: 0.1, bays: [['loggia', 1, 1, 4.8], ['mash', 0, 0, 2.6], ['balcony', 2, 0, 2.7]], lanterns: [-1.5, 1.5] },
+    { key: 'b', floors: 1, out: 0.6, bays: [['mash', 0, 0, 2.6], ['balcony', 2, 0, 2.7]], awning: true },
+    { key: 'a', floors: 2, out: -0.3, bays: [['mash', 1, 0, 2.9], ['balcony', 0, 1, 2.7], ['mash', 2, 1, 2.6]], lanterns: [-1.35, 1.35] },
   ],
 ]
+/** ترتيب صفوف البيوت على النسخ، ومين فيها المعسكر */
+const PLAN = [0, 1, 2, 0, 1]
+const CAMP = [1, 3]
+const NAPOLEON = 2
 
 // ---------- الميناء (ناحية الشمال) ----------
-const WALL_X = -5.35
-const SEA_Y = -1
+const WALL_X = -4.55
+const SEA_Y = -0.75
 const WALK_Y = 0.22
+const WALL_TOP = 0.66
 const WOOD = 0xa87446
 
+const LAMP_H = 4.1
 function lampPost(b: Batch, x: number, z: number): void {
-  const y = 0.92
-  b.add(shapes().post, 0x5a4326, move(x, y, z))
-  b.add(shapes().cyl, 0xffdf9a, move(x, y + 3.28, z, 0.2, 0.5, 0.2), 'plain', 1.05)
-  b.add(shapes().cyl, 0x5a4326, move(x, y + 3.58, z, 0.29, 0.1, 0.29))
-  if (!b.low) b.add(new THREE.ConeGeometry(0.24, 0.26, 7), 0x5a4326, move(x, y + 3.75, z))
+  prop(b, 'lamp', x, WALL_TOP, z, LAMP_H)
+  groundShadow(b, x, WALL_TOP, z, 0.34)
+}
+/** حلقة ربط المراكب ولفة حبل */
+function mooring(b: Batch, z: number): void {
+  if (b.low) return
+  const [ring, coil] = [new THREE.TorusGeometry(0.2, 0.05, 5, 12), new THREE.TorusGeometry(0.3, 0.07, 5, 14)]
+  b.add(shapes().cyl, 0x4a3a2c, move(WALL_X, WALL_TOP + 0.05, z, 0.2, 0.1, 0.2))
+  b.add(ring, 0x5a4634, move(WALL_X, WALL_TOP + 0.27, z))
+  for (let i = 0; i < 3; i++) b.add(coil, i % 2 ? 0xc9a368 : 0xb98f55, move(WALL_X + 0.05, WALL_TOP + 0.07 + i * 0.1, z + 1.2, 1 - i * 0.12, 1 - i * 0.12, 1, 0, Math.PI / 2))
 }
 
 function pier(b: Batch, z: number): void {
-  const [len, w, y] = [5.4, 1.8, 0.05]
-  const x = WALL_X - 0.3 - len / 2
+  const [len, w, y] = [4.6, 2, 0.12]
+  const x = WALL_X - 0.45 - len / 2
   const n = b.low ? 1 : 9
   for (let i = 0; i < n; i++) b.box(i % 2 ? WOOD : 0xb98250, len / n - (b.low ? 0 : 0.05), 0.14, w, x - len / 2 + (len * (i + 0.5)) / n, y, z)
   for (const px of [x - len / 2 + 0.2, x]) for (const s of [-1, 1]) b.add(shapes().cyl, 0x7d532f, move(px, y - 0.45, z + s * (w / 2 - 0.05), 0.13, 1.9, 0.13))
 }
 
-/** مركب صيد: بدن بمقاطع، وصاري واحد وشراع ملموم */
-function boat(b: Batch, x: number, z: number, s: number, hull: number, ry: number): void {
-  const keep = b.at.clone()
-  b.at = keep.clone().multiply(move(x, SEA_Y, z, s, s, s, ry))
-  const N = b.low ? 4 : 8
-  const ring = (i: number): Pt[] => {
-    const t = (i / N) * 2 - 1
-    const w = 1.05 * Math.pow(1 - Math.pow(Math.abs(t), 2.6), 0.6)
-    const top = 0.75 + 0.42 * t * t
-    return [V(t * 2.6, top, w), V(t * 2.5, 0.5, w * 0.97), V(t * 2.25, -0.15, w * 0.6), V(t * 2.25, -0.15, -w * 0.6), V(t * 2.5, 0.5, -w * 0.97), V(t * 2.6, top, -w)]
-  }
-  const colors = [0xf5ead6, hull, hull, hull, 0xf5ead6]
-  for (let i = 0; i < N; i++) {
-    const [p, q] = [ring(i), ring(i + 1)]
-    for (let k = 0; k < 5; k++) if (k !== 2) b.quad('plain', [p[k], q[k], q[k + 1], p[k + 1]].reverse(), ZERO, k < 2 ? 1 : 0.72, colors[k])
-    // أرضية المركب
-    b.quad('plain', [V(p[1].x, 0.42, p[1].z), V(q[1].x, 0.42, q[1].z), V(q[4].x, 0.42, q[4].z), V(p[4].x, 0.42, p[4].z)], ZERO, 0.8, 0xb98250)
-  }
-  b.add(shapes().cyl, WOOD, move(0.3, 1.9, 0, 0.07, 3.2, 0.07))
-  b.add(shapes().cyl, WOOD, move(0, 2.7, 0, 0.05, 3.6, 0.05, 0, 0, Math.PI / 2 - 0.22))
-  b.add(shapes().cyl, 0xf4e6c8, move(0, 2.52, 0, 0.17, 3.1, 0.17, 0, 0, Math.PI / 2 - 0.22))
-  if (!b.low) for (const px of [-1.3, 1.4]) b.box(WOOD, 0.3, 0.09, 1.7, px, 0.7, 0)
-  b.at = keep
+/** ضل مايل على الأرض من ناحية البيوت */
+function sunShadow(b: Batch, z0: number, z1: number, x0: number, x1: number): void {
+  for (const k of b.low ? [0] : [0, 0.35]) b.quad('shadow', [V(x1, WALK_Y + 0.012, z0), V(x0 + k, WALK_Y + 0.012, z0 - 1.6), V(x0 + k, WALK_Y + 0.012, z1 - 1.6), V(x1, WALK_Y + 0.012, z1)], ZERO)
 }
 
-function palm(b: Batch, x: number, z: number, h: number, seed: number): void {
-  groundShadow(b, x, WALK_Y, z, 1)
-  const lean = -0.9
-  const N = b.low ? 3 : 9
+/** خيمة عسكرية: 6 جنابات قماش وسقف مخروطي، وعلم فرنسا جنبها */
+function tent(b: Batch, x: number, z: number): void {
+  const N = 8
+  const [r, h, top] = [1.75, 1.75, 3.5]
+  const P = (i: number, rr: number, y: number): Pt => V(x + Math.sin((i / N) * Math.PI * 2 + 0.2) * rr, WALK_Y + y, z + Math.cos((i / N) * Math.PI * 2 + 0.2) * rr)
+  groundShadow(b, x, WALK_Y, z, 2.3)
   for (let i = 0; i < N; i++) {
-    const t = i / N
-    b.add(new THREE.CylinderGeometry(0.2 - t * 0.05, 0.27 - t * 0.06, h / N, 7), i % 2 ? 0x8d6741 : 0x79573a, move(x + lean * t * t, WALK_Y + h * (t + 0.5 / N), z))
-  }
-  const top = V(x + lean, WALK_Y + h, z)
-  const F = b.low ? 7 : 13
-  const S = b.low ? 2 : 5
-  for (let i = 0; i < F; i++) {
-    const a = (i / F) * Math.PI * 2 + seed
-    const up = 0.8 + 0.6 * (i % 2)
-    let prev: Pt[] | null = null
-    for (let k = 0; k <= S; k++) {
-      const t = k / S
-      const w = 0.42 * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.88)) + 0.02
-      const c = top.clone().add(V(Math.cos(a) * 2.6 * t, up * Math.sin(t * 2.2) - 1.9 * t * t * t, Math.sin(a) * 2.6 * t))
-      const side = V(-Math.sin(a) * w, 0, Math.cos(a) * w)
-      const row = [c.clone().add(side).add(V(0, -w * 0.45, 0)), c, c.clone().sub(side).add(V(0, -w * 0.45, 0))]
-      if (prev) {
-        b.quad('plain', [prev[0], row[0], row[1], prev[1]], ZERO, 0.94 - t * 0.12, 0x639c3c)
-        b.quad('plain', [prev[1], row[1], row[2], prev[2]], ZERO, 1.1 - t * 0.1, 0x639c3c)
-      }
-      prev = row
+    const lit = 0.86 + 0.2 * Math.cos(((i + 0.5) / N) * Math.PI * 2 + 0.9)
+    // كل جنب متقسم تلاتة عشان ثنية القماش
+    for (let k = 0; k < 3; k++) {
+      const [a, c] = [i + k / 3, i + (k + 1) / 3]
+      const s = lit * [0.96, 1.04, 0.93][k]
+      b.quad('plain', [P(a, r * 1.08, 0), P(c, r * 1.08, 0), P(c, r, h), P(a, r, h)], ZERO, [s * 0.84, s * 0.84, s, s], 0xf3e6cb)
+      b.quad('plain', [P(a, r * 1.12, h - 0.02), P(c, r * 1.12, h - 0.02), P(c, 0.04, top), P(a, 0.04, top)], ZERO, [s, s, s * 1.08, s * 1.08], 0xf8edd6)
+      b.quad('plain', [P(a, r * 1.12, h - 0.24), P(c, r * 1.12, h - (k === 1 ? 0.32 : 0.24)), P(c, r * 1.12, h), P(a, r * 1.12, h)], ZERO, s * 0.95, 0xe8d6b2)
     }
+  }
+  b.box(0x8a5c34, 0.08, 0.5, 0.08, x, WALK_Y + top + 0.1, z)
+  if (b.low) return
+  // الباب المفتوح: ضلمة جوه وطرفين قماش مطويين، وحبال وأوتاد حواليها
+  const o = N - 1.35
+  const D = (i: number, y: number, k = 1.1): Pt => P(i, r * k, y)
+  b.quad('plain', [D(o - 0.42, 0.02, 1.13), D(o + 0.42, 0.02, 1.13), D(o + 0.05, h - 0.2, 1.07), D(o - 0.05, h - 0.2, 1.07)], ZERO, 1, 0x4a3626)
+  for (const k of [-1, 1]) b.quad('plain', [D(o + k * 0.42, 0.02, 1.15), D(o + k * 0.78, 0.02, 1.13), D(o + k * 0.12, h - 0.2, 1.09), D(o + k * 0.04, h - 0.2, 1.1)], ZERO, k < 0 ? 0.92 : 0.8, 0xf3e6cb)
+  for (let i = 0; i < N; i++) {
+    const [p, q] = [P(i, r * 1.12, h - 0.1), P(i, r * 1.62, 0.04)]
+    const t = V(0.025, 0, 0.025)
+    b.quad('plain', [q.clone().sub(t), q.clone().add(t), p.clone().add(t), p.clone().sub(t)], ZERO, 1, 0xb98f55)
+    b.box(0x7d532f, 0.09, 0.24, 0.09, q.x, q.y + 0.06, q.z)
+  }
+  for (let i = 0; i < N; i++) {
+    // خياطة السقف
+    const [p, q] = [P(i, r * 1.13, h), P(i, 0.05, top + 0.01)]
+    const t = V(0.02, 0.02, 0)
+    b.quad('plain', [p.clone().sub(t), p.clone().add(t), q.clone().add(t), q.clone().sub(t)], ZERO, 1, 0xcbb48a)
+  }
+}
+function flag(b: Batch, x: number, z: number): void {
+  const H = 6.2
+  b.add(shapes().cyl, 0x9a6a38, move(x, WALK_Y + H / 2, z, 0.06, H, 0.06))
+  b.add(shapes().leaf, 0xd9a441, move(x, WALK_Y + H + 0.08, z, 0.12))
+  const S = b.low ? 3 : 12
+  const [w, h] = [2.5, 1.55]
+  for (let i = 0; i < S; i++) {
+    const [p, q] = [i / S, (i + 1) / S]
+    const P = (t: number, y: number): Pt => V(x + 0.05 + t * w, WALK_Y + H - 0.15 - y - t * 0.32 + 0.07 * Math.sin(t * 9), z + 0.16 * Math.sin(t * 8))
+    b.quad('plain', [P(p, h), P(q, h), P(q, 0), P(p, 0)], ZERO, 0.94 + 0.14 * Math.cos(p * 8), [0x2a55b8, 0xf6f3ec, 0xd2312f][Math.min(2, Math.floor(p * 3))])
   }
 }
 
@@ -444,96 +552,67 @@ function palm(b: Batch, x: number, z: number, h: number, seed: number): void {
 function block(v: number, low: boolean, mats: Record<Key, THREE.Material>): THREE.Group {
   const b = new Batch(low)
   // البيوت: وشها ناحية الطريق (-x)
-  ROWS[v].forEach((h, i) => {
-    b.at = move(6.7 - h.out, WALK_Y - 0.02, -W * (i + 0.5), 1, 1, 1, -Math.PI / 2)
+  ROWS[PLAN[v]].forEach((h, i) => {
+    b.at = move(7 - h.out, WALK_Y - 0.02, -W * (i + 0.5), 1, 1, 1, -Math.PI / 2)
     house(b, h)
+    b.at = new THREE.Matrix4()
+    sunShadow(b, -W * i - 0.4, -W * (i + 1) + 0.6, h.floors === 2 ? 4.1 : 4.8, 6.8 - h.out)
   })
-  b.at = new THREE.Matrix4()
-  // سور البحر: جسم واطي وغطا عريض، وتحته حيطة لحد المية
-  b.stoneBox(0.6, 0.75, BLOCK, WALL_X, 0.5, -BLOCK / 2)
-  b.stoneBox(0.8, 0.16, BLOCK, WALL_X, 0.93, -BLOCK / 2, 2.4)
-  b.quad('stone', [V(WALL_X - 0.3, SEA_Y - 0.1, -BLOCK), V(WALL_X - 0.3, SEA_Y - 0.1, 0), V(WALL_X - 0.3, 0.2, 0), V(WALL_X - 0.3, 0.2, -BLOCK)], [0, 0, BLOCK / 3.2, 0, BLOCK / 3.2, 2, 0, 2], 0.7)
-  for (const z of [-4, -16]) lampPost(b, WALL_X, z)
-  pier(b, v ? -9 : -11)
-  if (v) boat(b, -9.6, -17.5, 1.25, 0x2f78ad, 1.35)
-  else {
-    boat(b, -9.2, -3.5, 1.2, 0x2f78ad, 1.75)
-    boat(b, -15.5, -19.5, 1.3, 0xb4473a, 0.5)
+  // سور البحر: واطي وغطاه عريض عشان المية تبان، وتحته حيطة لحد المية
+  b.stoneBox(0.86, 0.4, BLOCK, WALL_X, 0.36, -BLOCK / 2, 3.2, 0xf6ead8)
+  b.stoneBox(1.02, 0.14, BLOCK, WALL_X, WALL_TOP - 0.07, -BLOCK / 2, 2.6)
+  b.quad('stone', [V(WALL_X - 0.44, SEA_Y - 0.1, -BLOCK), V(WALL_X - 0.44, SEA_Y - 0.1, 0), V(WALL_X - 0.44, 0.2, 0), V(WALL_X - 0.44, 0.2, -BLOCK)], [0, 0, BLOCK / 3.2, 0, BLOCK / 3.2, 1, 0, 1], 0.7)
+  for (const z of [-3, -11, -19]) lampPost(b, WALL_X, z)
+  mooring(b, -6.5)
+  mooring(b, -16)
+  pier(b, v % 2 ? -8.5 : -12.5)
+  // المراكب: قريبة من السور ومتفرقة لحد بعيد
+  const boats: number[][] = [
+    [-8.2, -4, 2.9, 0], [-12.5, -16.5, 2.8, 1], [-21, -10, 3, 0],
+    [-8, -15.5, 3, 1], [-15.5, -5, 2.8, 0], [-27, -20, 3, 1],
+  ]
+  for (const [x, z, h, f] of boats.slice(v % 2 ? 3 : 0, v % 2 ? 6 : 3)) {
+    prop(b, 'boat', x, SEA_Y - 0.12, z, h, !!f)
+    groundShadow(b, x, SEA_Y + 0.02, z + 0.1, 2, 0.5)
   }
-  if (!v) palm(b, 5.35, -8.2, 6.6, 0.4)
-  return b.build(mats)
-}
-
-// ---------- قلعة قايتباي في آخر الطريق ----------
-function fort(mats: Record<Key, THREE.Material>): THREE.Group {
-  const b = new Batch(true)
-  const C = 0xfff4e2
-  const s = 7
-  // الصخور
-  for (let i = 0; i < 34; i++) {
-    const r = Math.abs(Math.sin(i * 91.7) * 4375.5) % 1
-    b.add(new THREE.IcosahedronGeometry(1, 0), i % 2 ? 0xc9b596 : 0xb7a284, move(-46 + i * 2.8, SEA_Y + 0.5, 13 + r * 5, 2.6 + r * 1.6, 1.8 + r * 1.4, 2.6, i))
+  // الرصيف: نخل وبراميل وسلال وجرار
+  if (CAMP.includes(v)) {
+    tent(b, 6.05, -10.4)
+    flag(b, 4.25, -9)
+    for (const [x, z] of [[4.45, -7.9], [5.2, -8.2]]) {
+      groundShadow(b, x, WALK_Y, z, 0.45)
+      prop(b, 'soldier', x, WALK_Y, z, 2.35)
+    }
+    groundShadow(b, 5.2, WALK_Y, -4.6, 1.1, 0.7)
+    prop(b, 'fisher', 5.15, WALK_Y, -4.3, 2.35)
+  } else {
+    // النسخة 2 فيها بلكونة نابليون: من غير نخلة قدامه
+    if (v !== NAPOLEON) {
+      groundShadow(b, 5.2, WALK_Y, -5.2, 0.9)
+      prop(b, 'palm', 5, WALK_Y - 0.05, -5.2, 7.6)
+    }
+    groundShadow(b, 5.3, WALK_Y, -12.9, 0.95, 0.5)
+    prop(b, 'barrels', 5.4, WALK_Y, -12.8, 1.25)
+    prop(b, 'basket', 4.5, WALK_Y, -11.9, 0.75)
   }
-  b.stoneBox(94, 11, 4, 0, 4, 10, s, C) // السور القدّامي
-  for (let i = 0; i < 40; i++) b.box(LIME, 1.4, 1.6, 1, -46 + i * 2.36, 10.2, 11.4)
-  b.stoneBox(34, 25, 20, 0, 12, -10, s, C) // البرج الكبير
-  for (let i = 0; i < 13; i++) b.box(LIME, 1.6, 1.8, 1.2, -16 + i * 2.67, 25.4, -0.6)
-  b.stoneBox(14, 7, 12, 0, 28, -10, s, C)
-  for (let i = 0; i < 6; i++) b.box(LIME, 1.4, 1.5, 1.2, -6.2 + i * 2.5, 32.2, -4.6)
-  for (const x of [-17, 17]) {
-    b.add(new THREE.CylinderGeometry(4.6, 5, 28, 14), C, move(x, 13.5, -2))
-    b.add(new THREE.CylinderGeometry(5.4, 5, 2.4, 14), LIME, move(x, 28.5, -2))
-    for (let i = 0; i < 10; i++) b.box(LIME, 1.5, 1.6, 1, x + Math.sin(i * 0.628) * 4.9, 30.4, -2 + Math.cos(i * 0.628) * 4.9, i * 0.628)
+  groundShadow(b, 5.1, WALK_Y, -20.6, 0.9)
+  prop(b, 'palm', 5.2, WALK_Y - 0.05, -20.6, 7.1, true)
+  if (!low) {
+    for (const [x, z, h] of [[5.6, -17.3, 1.1], [5.1, -16.7, 0.8], [5.65, -16.2, 0.95], [5.7, -1.2, 1]]) jar(b, x, WALK_Y, z, h)
   }
-  for (const x of [-46, 46]) b.add(new THREE.CylinderGeometry(4, 4.4, 14, 12), C, move(x, 6, 9))
-  const arch = (w: number, h: number, x: number, y: number, z: number, color: number): void => {
-    b.box(color, w, h, 0.3, x, y + h / 2, z)
-    b.add(new THREE.CylinderGeometry(w / 2, w / 2, 0.3, 14), color, move(x, y + h, z, 1, 1, 1, 0, Math.PI / 2))
-  }
-  arch(7.6, 4.4, 0, 0, 12.1, LIME)
-  arch(5.4, 4.2, 0, 0, 12.3, 0x5b3c25)
-  for (const [x, y] of [[-8, 14], [8, 14], [0, 18], [-8, 20], [8, 20]]) arch(1.3, 2, x, y, 0.1, 0x6d5138)
   return b.build(mats)
 }
 
 // ---------- البحر ----------
-function waves(): THREE.CanvasTexture {
-  const c = document.createElement('canvas')
-  c.width = c.height = 256
-  const g = c.getContext('2d')
-  if (g) {
-    g.fillStyle = '#d9d9d9'
-    g.fillRect(0, 0, 256, 256)
-    const r = (i: number): number => Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1
-    for (let i = 0; i < 90; i++) {
-      const [x, y, w] = [r(i) * 256, r(i + 0.4) * 256, 18 + r(i + 0.7) * 42]
-      g.strokeStyle = i % 3 ? 'rgba(255,255,255,0.75)' : 'rgba(150,150,150,0.5)'
-      g.lineWidth = 1.5 + r(i + 0.2) * 2.5
-      for (const dx of [-256, 0, 256])
-        for (const dy of [-256, 0, 256]) {
-          g.beginPath()
-          g.moveTo(x + dx - w / 2, y + dy)
-          g.quadraticCurveTo(x + dx, y + dy - 5, x + dx + w / 2, y + dy)
-          g.stroke()
-        }
-    }
-  }
-  const t = new THREE.CanvasTexture(c)
-  t.colorSpace = THREE.SRGBColorSpace
-  t.wrapS = t.wrapT = THREE.RepeatWrapping
-  t.anisotropy = 4
-  return t
-}
-
 function sea(map: THREE.Texture): THREE.Mesh {
   // شرايح بالعرض: فيروزي جنب السور، وأزرق كل ما نبعد
-  const xs = [WALL_X, -9, -16, -34, -80, -230]
-  const cs = [0x3fc3cf, 0x2fb0c8, 0x2399bd, 0x1f86b2, 0x2a80ad, 0x3a86b0].map((c) => new THREE.Color(c))
+  const xs = [WALL_X, -8, -14, -30, -75, -240]
+  const cs = [0x5fe6e2, 0x3fd3dc, 0x2dbfd6, 0x26a9d0, 0x3fa9d6, 0x74bfe0].map((c) => new THREE.Color(c))
   const [pos, uv, col, idx]: number[][] = [[], [], [], []]
   xs.forEach((x, i) => {
     for (const z of [50, -270]) {
       pos.push(x, 0, z)
-      uv.push(x / 9, -z / 9)
+      uv.push(x / 8, -z / 8)
       col.push(cs[i].r, cs[i].g, cs[i].b)
     }
     if (i) idx.push(i * 2 - 2, i * 2 - 1, i * 2, i * 2 - 1, i * 2 + 1, i * 2)
@@ -549,9 +628,15 @@ function sea(map: THREE.Texture): THREE.Mesh {
 }
 
 // ---------- العالم ----------
+const ROAD_TONE = new THREE.Color(0.86, 0.78, 0.74)
+const WALK_TONE = new THREE.Color(0.95, 0.88, 0.82)
+const HOUSE_TONE = new THREE.Color(1, 0.95, 0.89)
+
 export interface Harbor {
   root: THREE.Group
   move(dz: number, dt: number): void
+  /** أماكن لمبات الفوانيس، عشان هالة الليل */
+  lamps: THREE.Object3D[]
   setTint(tint: THREE.Color, haze: THREE.Color): void
 }
 
@@ -571,9 +656,10 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
     c: m({ map: load('house-c.webp') }),
     mash: m({ map: load('mashrabiya.webp') }),
     rail: m({ map: load('rail-blue.webp'), alphaTest: 0.4, side: THREE.DoubleSide }),
+    props: m({ map: load('props.webp'), alphaTest: 0.5, side: THREE.DoubleSide }),
     stone: m({ map: load('wall-stone.webp'), side: THREE.DoubleSide }),
     plain: m({ side: THREE.DoubleSide }),
-    shadow: m({ color: 0x2a1c12, transparent: true, depthWrite: false, opacity: 0.17 }),
+    shadow: m({ color: 0x2a1c12, transparent: true, depthWrite: false, opacity: 0.2 }),
   }
   const root = new THREE.Group()
 
@@ -592,11 +678,12 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
   }
   const floor = [
     strip('road-limestone.webp', -3.6, 3.6, 0, 3.4),
-    strip('quay-stone.webp', 3.6, 9, WALK_Y, 3.4),
+    strip('quay-stone.webp', 3.6, 9.5, WALK_Y, 3.4),
     strip('quay-stone.webp', WALL_X, -3.6, WALK_Y, 3.4),
   ]
   // خطوط الحارات وحافة الرصيف: صف حجارة بيتحرك مع الطريق
-  const line = load('wall-stone.webp')
+  const line = load('line-stone.webp')
+  const LINE = 1.75
   const lineMat = new THREE.MeshBasicMaterial({ map: line })
   const rows = (w: number, h: number, x: number, y: number, size: number): void => {
     const geo = new THREE.BoxGeometry(w, h, 320)
@@ -608,26 +695,39 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
     root.add(o)
   }
   for (const s of [-1, 1]) {
-    rows(0.2, 0.05, s, 0.005, 1.3)
-    rows(0.34, 0.3, s * 3.68, 0.1, 1.3)
+    rows(0.3, 0.07, s, 0.005, LINE)
+    rows(0.34, 0.3, s * 3.68, 0.1, LINE)
   }
 
-  const wave = waves()
+  const wave = load('water.webp')
   const water = sea(wave)
   root.add(water)
 
-  // القلعة بعيدة عن آخر الضباب: خامات من غير ضباب، وبتاخد لون الضباب بخفة من setTint
-  const far0 = { stone: mats.stone.clone(), plain: mats.plain.clone() }
-  for (const x of Object.values(far0)) x.fog = false
-  const castle = fort({ ...mats, ...far0 })
-  castle.position.set(0, 0, -186)
+  // القلعة والأسطول: صور ثابتة في آخر الأفق، من غير ضباب، وبتاخد لونه بخفة من setTint
+  const flat = (file: string): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ map: load(file), transparent: true, depthWrite: false, fog: false })
+  const castleMat = flat('fort.webp')
+  castleMat.map!.wrapS = castleMat.map!.wrapT = THREE.ClampToEdgeWrapping
+  const castle = new THREE.Mesh(new THREE.PlaneGeometry(80, 80 / 2.77), castleMat)
+  castle.position.set(0, 11.9, -192)
+  castle.renderOrder = -1
   root.add(castle)
+  const fleetMat = new THREE.MeshBasicMaterial({ map: mats.props.map, vertexColors: true, alphaTest: 0.5, fog: false })
+  const f = new Batch(false)
+  for (const [x, z, h] of [[-43.5, -150, 21], [-45.5, -190, 15], [-68, -175, 19], [-96, -160, 23]]) prop(f, 'ship', x, SEA_Y - 1.4, z, h)
+  root.add(f.build({ ...mats, props: fleetMat }))
 
   const [near, far] = [false, true].map((low) => Array.from({ length: VARIANTS }, (_, v) => block(v, low, mats)))
+  const lamps: THREE.Object3D[] = []
   const blocks = Array.from({ length: BLOCKS }, (_, i) => {
     const g = new THREE.Group()
     g.add(near[i % VARIANTS].clone(), far[i % VARIANTS].clone())
     g.position.z = START_Z - i * BLOCK
+    for (const z of [-3, -11, -19]) {
+      const o = new THREE.Object3D()
+      o.position.set(WALL_X, WALL_TOP + LAMP_H * 0.86, z + 0.1)
+      g.add(o)
+      lamps.push(o)
+    }
     root.add(g)
     return g
   })
@@ -641,13 +741,20 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
     }
   }
   pick()
+  // نابليون ضيف شرف: مرة واحدة في اللفة كلها، واقف في بلكونة بيتفرج
+  {
+    const b = new Batch(false)
+    const h = ROWS[PLAN[NAPOLEON]][1]
+    prop(b, 'napoleon', 7 - h.out - 0.75, WALK_Y + H0 + 0.7, -W * 1.5 + colX(2), 1.75)
+    blocks[NAPOLEON].add(b.build(mats))
+  }
 
   return {
     root,
     move(dz, dt) {
       for (const [t, tile] of scroll) t.offset.y += dz / tile
-      line.offset.x -= dz / 1.3
-      wave.offset.y += dz / 9
+      line.offset.x -= dz / LINE
+      wave.offset.y += dz / 8
       wave.offset.x += dt * 0.012
       for (const g of blocks) {
         g.position.z += dz
@@ -655,11 +762,15 @@ export function buildHarbor(tex: (file: string) => THREE.Texture): Harbor {
       }
       pick()
     },
+    lamps,
     setTint(tint, haze) {
       for (const [k, mat] of Object.entries(mats)) if (k !== 'shadow') mat.color.copy(tint)
-      for (const mat of floor) mat.color.copy(tint)
+      for (const k of ['a', 'b', 'c'] as const) mats[k].color.multiply(HOUSE_TONE)
+      // الأرض أغمق وأدفى شوية من الصورة المفرودة، زي نور الشمس في الصورة المعتمدة
+      floor.forEach((mat, i) => mat.color.copy(tint).multiply(i ? WALK_TONE : ROAD_TONE))
       lineMat.color.copy(tint)
-      for (const x of Object.values(far0)) x.color.copy(tint).lerp(haze, 0.3)
+      castleMat.color.copy(tint).lerp(haze, 0.12)
+      fleetMat.color.copy(tint).lerp(haze, 0.12)
       ;(water.material as THREE.MeshBasicMaterial).color.copy(tint)
     },
   }

@@ -190,6 +190,18 @@ const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
 const SLIDE_HEIGHT = 0.8
 
+// عالم تالتة ثانوي (تحت التجربة): في التطوير بس، من رابط آخره ?world=harbor. ربطه بسنة الطالب بعد اعتماد المستخدم
+const HARBOR = import.meta.env.DEV && new URLSearchParams(location.search).get('world') === 'harbor'
+// ضباب البحر أزرق فاتح بدل الرملي بتاع القاهرة
+const SEA_HAZE = new THREE.Color(0xc2e4fa)
+// سما أصفى وسحاب أخف من القاهرة، زي الصورة المعتمدة (الفهرس = ترتيب ألوان setStage)
+const SEA_SKY: Array<[number, THREE.Color, number]> = [
+  [1, SEA_HAZE, 0.85],
+  [0, new THREE.Color(0x5fb2fb), 0.85],
+  [5, new THREE.Color(0x1668dd), 0.85],
+  [7, new THREE.Color(0xe3eefb), 0.8],
+]
+
 type ObstacleKind = 'crate' | 'barrier' | 'cart' | 'hantour'
 
 interface Obstacle {
@@ -219,7 +231,7 @@ interface QuestionIcon {
 const OBSTACLE_DEPTH: Record<ObstacleKind, number> = { crate: 1.0, barrier: 0.5, cart: 1.6, hantour: 2.0 }
 // ارتفاع العائق الذي يجب القفز فوقه (cart/crate)، وهو نفسه سطح الوقوف فوقه: مقاس من حرف الرسمة اللي فوق
 // (الصندوق ~1.05، العربية ~1.83 بعد تكبيرها). المظلة (barrier) إما تنزلق تحتها أو تقفز فوق سقفها (1.15)
-const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: 1.15, cart: 1.85, hantour: 2.6 }
+const OBSTACLE_HEIGHT: Record<ObstacleKind, number> = { crate: 1.0, barrier: HARBOR ? 2.1 : 1.15, cart: 1.85, hantour: 2.6 }
 // العوائق اللي ينفع المستر يقف فوقها لو نزل عليها من فوق (وينط منها تاني كأنها الأرض)
 const LANDABLE: Record<ObstacleKind, boolean> = { crate: true, barrier: false, cart: true, hantour: false }
 // سماحية الهبوط: لو نازل ورجليه أوطى من السطح بالمقدار ده بيطلع عليه بدل ما يخبط.
@@ -294,8 +306,8 @@ const assetUrl = (file: string): string =>
   file.startsWith('world/') || file.startsWith('round/') || file.startsWith('sec3-c1/') ? `/assets/${file}` : `/assets/cairo/${file}`
 // العناصر اللي لازم تفضل واضحة بالليل (العملات والأسئلة والفانوس المضيء) لا تتلوّن بإضاءة المرحلة،
 // والعوائق تتلوّن نصف تلوين فقط حتى يشوفها اللاعب في الضلمة
-const UNTINTED = ['coin.webp', 'question-book.webp', 'round/lantern-glow.webp']
-const HALF_TINTED = ['cairo-crate.webp', 'world/cart-new.webp', 'world/awning-red.webp', 'world/awning-teal.webp']
+const UNTINTED = ['coin.webp', 'question-book.webp', 'round/lantern-glow.webp', 'sec3-c1/stone.webp']
+const HALF_TINTED = ['cairo-crate.webp', 'world/cart-new.webp', 'world/awning-red.webp', 'world/awning-teal.webp', 'sec3-c1/barrels.webp', 'sec3-c1/net.webp', 'sec3-c1/cannon.webp']
 
 // soft: شفافية ناعمة تحفظ الظل الملامس للأرض المرسوم داخل الصورة (بدل قص ألفا الحافة)
 function spriteMaterial(file: string, soft = false): THREE.SpriteMaterial {
@@ -372,11 +384,6 @@ function moonTexture(): THREE.CanvasTexture {
   return tex
 }
 
-// عالم تالتة ثانوي (تحت التجربة): في التطوير بس، من رابط آخره ?world=harbor. ربطه بسنة الطالب بعد اعتماد المستخدم
-const HARBOR = import.meta.env.DEV && new URLSearchParams(location.search).get('world') === 'harbor'
-// ضباب البحر أزرق فاتح بدل الرملي بتاع القاهرة
-const SEA_HAZE = new THREE.Color(0xcfe6f0)
-
 // ---------- واجهات المباني ----------
 const FACADE_SIZE = 12
 const FACADE_COUNT = 19
@@ -431,6 +438,16 @@ function buildShadow(w: number, d: number, y = 0.04, opacity = 0.8): THREE.Mesh 
 
 function buildObstacle(kind: ObstacleKind): THREE.Object3D {
   const g = new THREE.Group()
+  // عوائق الميناء: براميل بارود (نط)، مدفع (لف حواليه)، شبكة صيد (زحلقة من تحتها)
+  if (HARBOR && kind !== 'hantour') {
+    const [file, w, h, shadow] = ({
+      crate: ['barrels', 1.8, 1.28, 2.1],
+      cart: ['cannon', 2.5, 1.95, 2.9],
+      barrier: ['net', 2.15, 2.3, 2.5],
+    } as const)[kind]
+    g.add(buildShadow(shadow, 1.2, 0.04, 0.85), sprite(`sec3-c1/${file}.webp`, w, 0.01, h, true))
+    return g
+  }
   if (kind === 'crate') {
     g.add(buildShadow(1.9, 1.3))
     g.add(sprite('cairo-crate.webp', 1.35, 0.082))
@@ -490,7 +507,7 @@ function buildQuestionIcon(): THREE.Object3D {
   const glow = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.3, depthWrite: false }))
   glow.scale.set(1.1, 1.1, 1.1)
   g.add(glow)
-  g.add(sprite('question-book.webp', 1.7))
+  g.add(HARBOR ? sprite('sec3-c1/stone.webp', 1.4, 0.5, 1.85, true) : sprite('question-book.webp', 1.7))
   return g
 }
 
@@ -1015,7 +1032,7 @@ export class Game {
     const t = STAGES[index]
     ;[t.sky, t.fog, t.ground, t.sidewalk, t.tint, t.top, t.cloudLit, t.cloudShade].forEach((c, i) => {
       this.envTarget[i].set(c)
-      if (HARBOR && i === 1) this.envTarget[i].lerp(SEA_HAZE, 0.8 * (1 - t.night))
+      if (HARBOR) for (const [k, col, w] of SEA_SKY) if (k === i) this.envTarget[i].lerp(col, w * (1 - t.night) * (index < 2 ? 1 : 0.35))
       if (instant) this.envCurrent[i].copy(this.envTarget[i])
     })
     this.envNumTarget = { hemi: t.hemi, sun: t.sun, night: t.night }
@@ -1219,7 +1236,7 @@ export class Game {
     const c = this.clouds.material.uniforms
     ;(c.lit.value as THREE.Color).copy(lit)
     ;(c.shade.value as THREE.Color).copy(shade)
-    c.opacity.value = 1 - 0.06 * night
+    c.opacity.value = HARBOR ? 0.3 + 0.55 * night : 1 - 0.06 * night
   }
 
   private driftClouds(dt: number): void {
@@ -1271,6 +1288,13 @@ export class Game {
     if (HARBOR) {
       this.harbor = buildHarbor((file) => loadWorld(assetUrl(`sec3-c1/${file}`)))
       this.scene.add(this.harbor.root, this.playerShadow)
+      for (const lamp of this.harbor.lamps) {
+        const halo = new THREE.Sprite(this.lanternHaloMat)
+        halo.scale.set(3, 3, 1)
+        halo.visible = false
+        lamp.add(halo)
+        this.lanterns.push(halo)
+      }
       return
     }
     // أرضية الطريق: بلاط حجارة مرصوص؛ لون العالم يلوّنه بخفة فقط حتى يبقى شكل الحجارة

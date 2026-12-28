@@ -63,7 +63,7 @@ const LITE = new Set([
   'world/cart-new',
   'world/copper-stall',
   'world/balcony-soldiers',
-  ...['house-a', 'house-b', 'house-c', 'road-limestone', 'quay-stone', 'wall-stone', 'mashrabiya', 'rail-blue'].map((n) => `sec3-c1/${n}`),
+  ...['house-a', 'house-b', 'house-c', 'road-limestone', 'quay-stone', 'wall-stone', 'mashrabiya', 'rail-blue', 'props', 'fort', 'line-stone', 'water', 'barrels', 'net', 'cannon', 'stone'].map((n) => `sec3-c1/${n}`),
 ])
 function liteUrl(url: string): string | null {
   const m = /^(.*\/assets\/)(.+)\.webp$/.exec(url)
