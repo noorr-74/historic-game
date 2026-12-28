@@ -1,7 +1,8 @@
 // الربط بقاعدة البيانات (Supabase). كل حاجة بتعدي من دوال hg_* على السيرفر (supabase/schema.sql):
 // الإجابة الصح ما بتنزلش على الموبايل قبل ما الطالب يجاوب، والنقاط ووقت الإجابة بيتحسبوا على السيرفر.
 // لو مفيش إعدادات للسيرفر (VITE_SUPABASE_URL) اللعبة بتشتغل محليًا على الجهاز زي الأول (للتجربة بس).
-import { UNIT, type Level } from './content/questions'
+import type { Level } from './content/questions'
+import { toGrade, UNITS, type Grade } from './content/grades'
 import { QUESTIONS } from './content/question-bank'
 import * as progress from './progress'
 import { shopItem, type Equipped, type Slot } from './content/shop'
@@ -9,6 +10,9 @@ import { shopItem, type Equipped, type Slot } from './content/shop'
 export interface Account {
   name: string
   icon: string | null
+  grade: Grade
+  /** false = لسه ما اختارش سنته، ولازم يتسأل */
+  gradeSet: boolean
   /** أعلى نقاط الأسبوع ده */
   best: number
   /** المحفظة: العملات المتجمعة من كل الجولات */
@@ -135,6 +139,9 @@ function save(s: Stored | null): void {
 const pub = (s: Stored): Account => ({
   name: s.name,
   icon: s.icon,
+  grade: toGrade(s.grade),
+  // حساب محفوظ من نسخة قديمة: نستنى رد السيرفر قبل ما نسأله
+  gradeSet: s.gradeSet ?? true,
   best: s.best,
   coins: s.coins ?? 0,
   owned: s.owned ?? [],
@@ -144,6 +151,8 @@ interface AccountRow {
   token: string
   name: string
   icon: string | null
+  grade?: string
+  grade_set?: boolean
   best: number
   coins?: number
   owned?: string[]
@@ -154,6 +163,8 @@ function fromRow(r: AccountRow): Stored {
     token: r.token,
     name: r.name,
     icon: r.icon,
+    grade: toGrade(r.grade),
+    gradeSet: r.grade_set ?? true,
     best: r.best ?? 0,
     coins: r.coins ?? 0,
     owned: r.owned ?? [],
@@ -187,7 +198,16 @@ export async function login(phone: string): Promise<Account | null> {
   if (!online) {
     const local = localStorage.getItem('hg.local.name')
     if (!local) return null
-    save({ ...localWallet(), token: 'local', name: local, icon: localStorage.getItem('hg.local.icon'), best: progress.bestScore() })
+    const g = localStorage.getItem('hg.local.grade')
+    save({
+      ...localWallet(),
+      token: 'local',
+      name: local,
+      icon: localStorage.getItem('hg.local.icon'),
+      grade: toGrade(g),
+      gradeSet: g !== null,
+      best: localBest(toGrade(g)),
+    })
     return account()
   }
   const r = await rpc<AccountRow | null>('hg_login', { p_phone: phone })
@@ -196,14 +216,43 @@ export async function login(phone: string): Promise<Account | null> {
   return account()
 }
 
-export async function register(phone: string, name: string, icon: string): Promise<Account> {
+/** grade = null لو اختيار السنة لسه مقفول */
+export async function register(phone: string, name: string, icon: string, grade: Grade | null): Promise<Account> {
   if (!online) {
     localStorage.setItem('hg.local.name', name.trim())
     localStorage.setItem('hg.local.icon', icon)
-    save({ ...localWallet(), token: 'local', name: name.trim(), icon, best: progress.bestScore() })
+    if (grade) localStorage.setItem('hg.local.grade', grade)
+    save({
+      ...localWallet(),
+      token: 'local',
+      name: name.trim(),
+      icon,
+      grade: toGrade(grade),
+      gradeSet: grade !== null,
+      best: localBest(toGrade(grade)),
+    })
     return account()!
   }
-  const r = await rpc<AccountRow>('hg_register', { p_phone: phone, p_name: name.trim(), p_icon: icon })
+  const r = await rpc<AccountRow>('hg_register', {
+    p_phone: phone,
+    p_name: name.trim(),
+    p_icon: icon,
+    // من غيرها الطلب شغال مع قاعدة البيانات القديمة كمان
+    ...(grade ? { p_grade: grade } : {}),
+  })
+  save(fromRow(r))
+  return account()!
+}
+
+/** مرة واحدة بس: لو اختار قبل كده (من موبايل تاني مثلًا) السيرفر بيرجّع سنته المتسجلة */
+export async function setGrade(grade: Grade): Promise<Account> {
+  if (!stored) throw new Error('no_account')
+  if (!online) {
+    localStorage.setItem('hg.local.grade', grade)
+    save({ ...stored, grade, gradeSet: true, best: localBest(grade) })
+    return account()!
+  }
+  const r = await rpc<AccountRow>('hg_set_grade', { p_token: stored.token, p_grade: grade })
   save(fromRow(r))
   return account()!
 }
@@ -224,6 +273,9 @@ export function logout(): void {
   save(null)
 }
 
+// التجربة المحلية: الأسئلة والنقاط اللي على الجهاز بتاعة تانية بس
+const localBest = (g: Grade): number => (g === 'bac2' ? progress.bestScore() : 0)
+
 // ---------- الجولة ----------
 let roundId = ''
 let roundQs: RoundQuestion[] = []
@@ -234,14 +286,20 @@ const shownAt = new Map<number, number>()
 export async function startRound(): Promise<RoundQuestion[]> {
   shows.clear()
   shownAt.clear()
+  const grade = toGrade(stored?.grade)
   if (!online || !stored) {
+    if (grade !== 'bac2') throw new ServerError('no_questions')
     roundId = 'local'
     roundQs = progress.pickRound().map((q) => ({ id: q.id, text: q.text, choices: [...q.choices], level: q.level }))
     return roundQs
   }
   const r = await rpc<{ round: string; questions: RoundQuestion[] }>('hg_start_round', {
     p_token: stored.token,
-    p_unit: UNIT.id,
+    p_unit: UNITS[grade].id,
+  }).catch(async (e: unknown) => {
+    // السنة اتصححت من لوحة المستر واللعبة مفتوحة: نجيب الجديدة
+    if (e instanceof ServerError && e.message === 'wrong_grade') await refreshAccount()
+    throw e
   })
   roundId = r.round
   roundQs = r.questions
@@ -374,6 +432,7 @@ export async function equip(slot: Slot, id: string | null): Promise<Account> {
 // ---------- الترتيب ----------
 export async function board(): Promise<BoardResult> {
   if (!online || !stored) {
+    if (stored && toGrade(stored.grade) !== 'bac2') return { top: [], me: null }
     const list = progress.leaderboard()
     const meIdx = list.findIndex((e) => e.me)
     return {

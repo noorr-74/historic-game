@@ -395,6 +395,10 @@ body {
 .quiz-answers button.waiting { background: #f2d58a; border-color: #c9a227; animation: hg-wait 0.6s ease-in-out infinite alternate; }
 @keyframes hg-wait { from { filter: brightness(1); } to { filter: brightness(0.9); } }
 
+/* ---------- اختيار السنة ---------- */
+.grade-pick { gap: 12px; }
+.grade-title { font-size: 20px; font-weight: 800; text-align: center; }
+
 /* ---------- أيقونات الشخصيات ---------- */
 .avatar-img { object-fit: cover; background: #fff; padding: 0; }
 .overlay button.avatar-btn { background: none; padding: 0; border-radius: 50%; line-height: 0; }
