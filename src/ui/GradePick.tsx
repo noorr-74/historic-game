@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { GRADES, UNITS, type Grade } from '../content/grades'
 
+// onSelect: أول ما يدوس على سنة، قبل التأكيد (عالمها يبدأ ينزل في الخلفية)
 // اختيار السنة: زرارين، وبعدهم تأكيد لأن الطالب ما يقدرش يغيّرها بنفسه بعد كده
-export function GradePick(props: { busy?: boolean; error?: string; onPick(g: Grade): void }) {
+export function GradePick(props: { busy?: boolean; error?: string; onSelect(g: Grade): void; onPick(g: Grade): void }) {
   const [sel, setSel] = useState<Grade | null>(null)
   if (sel)
     return (
@@ -22,7 +23,10 @@ export function GradePick(props: { busy?: boolean; error?: string; onPick(g: Gra
     <div className="login grade-pick">
       <div className="grade-title">إنت في سنة إيه؟</div>
       {GRADES.map((g) => (
-        <button type="button" key={g} onClick={() => setSel(g)}>
+        <button type="button" key={g} onClick={() => {
+            setSel(g)
+            props.onSelect(g)
+          }}>
           {UNITS[g].grade}
         </button>
       ))}

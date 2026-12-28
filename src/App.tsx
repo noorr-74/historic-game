@@ -4,6 +4,7 @@ import {
   FINISH_CARDS_AT,
   FIREWORKS_AT,
   Game,
+  preloadHarbor,
   MAX_LIVES,
   QUESTION_COUNT,
   STAGES,
@@ -45,6 +46,10 @@ const SCENE_FILES = ['teacher-intro', 'ali-intro']
 const ROUND_FILES = ['win-teacher', 'win-ali', 'teaser-ali-eyes', 'magnet-pickup']
 // لقطة الإمساك: أفضل صورة فقط (الوجهان كبيران وواضحان واليد على الياقة)، تبدأ لما يصل محمد علي للمستر
 const CATCH_SEQ = [{ img: 'catch-close', from: 0.9, to: 99 }]
+/** الطالب داس على سنته ولسه ما أكدش */
+const peekGrade = (g: Grade): void => {
+  if (worldOf(g) === 'harbor') preloadHarbor()
+}
 const sceneUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/scenes/${name}.webp`
 const roundUrl = (name: string): string => `${import.meta.env.BASE_URL}assets/round/${name}.webp`
 
@@ -515,14 +520,17 @@ export default function App() {
   }, [])
 
   // ---------- الديمو: أول ما الطالب الجديد يسجّل (أو من رابط آخره ?demo للتجربة) ----------
+  const [worldDone, setWorldDone] = useState(0)
   const [tutorialDue, setTutorialDue] = useState(
     () => progress.tutorialPending() || new URLSearchParams(location.search).has('demo'),
   )
   useEffect(() => {
     if (!tutorialDue || !acct || needGrade || !onStart || hud.loading || starting) return
     // اختيار السنة ممكن يكون بدّل العالم في نفس اللحظة، وhud.loading هنا لسه القديمة: نسأل اللعبة نفسها.
-    // لما العالم يكمل، hud.loading بتتغير والتدريب يبدأ من هنا تاني
-    if (!gameRef.current?.loaded) return
+    // ولما العالم يكمل هي اللي بتبلّغنا، فنعدّي من هنا تاني
+    const game = gameRef.current
+    if (!game) return
+    if (!game.loaded) return game.whenLoaded(() => setWorldDone((n) => n + 1))
     setTutorialDue(false)
     tutorialRef.current = true
     scoreRef.current = 0
@@ -530,7 +538,7 @@ export default function App() {
     setShown(null)
     setFeedback(null)
     gameRef.current?.startTutorial()
-  }, [tutorialDue, acct, needGrade, onStart, hud.loading, starting])
+  }, [tutorialDue, acct, needGrade, onStart, hud.loading, starting, worldDone])
   const skipTutorial = useCallback(() => {
     progress.setTutorialPending(false)
     tutorialRef.current = false
@@ -809,7 +817,7 @@ export default function App() {
                 </button>
               </p>
               {needGrade ? (
-                <GradePick busy={gradeBusy} error={gradeError} onPick={chooseGrade} />
+                <GradePick busy={gradeBusy} error={gradeError} onSelect={peekGrade} onPick={chooseGrade} />
               ) : (
                 <>
                   {acct.best > 0 && <p className="best-line">أحسن نقاط ليك الأسبوع ده: {num(acct.best)}</p>}
@@ -1231,6 +1239,7 @@ function Login(props: { onDone(a: Account, isNew: boolean): void }) {
   if (step === 'grade')
     return (
       <GradePick
+        onSelect={peekGrade}
         onPick={(g) => {
           setGrade(g)
           setStep('name')

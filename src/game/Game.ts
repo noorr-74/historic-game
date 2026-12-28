@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { buildAli, buildTeacher, type Rig } from './characters'
 import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from './mixamoCharacter'
 import type { Harbor } from './harbor'
+import { HARBOR_FILES } from './harbor-files'
 import type { World } from '../content/worlds'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
@@ -272,6 +273,42 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 
 // ---------- الصور (سبرايت) ----------
 const loader = new THREE.TextureLoader()
+
+// ---------- تحميل إسكندرية بدري ----------
+/** صور بتنزل في الخلفية قبل ما العالم يتطلب، بنفس الرابط اللي العالم هيطلبه (الموبايل الضعيف: الخفيفة) */
+const early = new Map<string, Promise<HTMLImageElement>>()
+type HarborCode = typeof import('./harbor')
+let earlyCode: Promise<HarborCode> | null = null
+/** لو الملف فشل مرة، فيه متصفحات بتفضل معتبراه فاشل لحد ما الصفحة تتفتح من جديد. النسخة التانية ليها رابط مختلف */
+const harborCode = (): Promise<HarborCode> =>
+  import('./harbor').catch(
+    // @ts-expect-error نفس الملف برابط تاني (Vite بيفهم ?again، وTypeScript لأ)
+    () => import('./harbor?again') as Promise<HarborCode>,
+  )
+
+/** الطالب داس «تالتة ثانوي»: عالمه يبدأ ينزل وهو لسه بيأكد ويكتب اسمه. الفشل هنا ساكت، والعالم بيطلب الناقص تاني عادي */
+export function preloadHarbor(): void {
+  if (HARBOR || earlyCode) return
+  const code = harborCode()
+  earlyCode = code
+  code.catch(() => {
+    if (earlyCode === code) earlyCode = null
+  })
+  for (const name of HARBOR_FILES) {
+    const file = texUrl(assetUrl(`${name}.webp`))
+    if (early.has(file)) continue
+    const image = new THREE.ImageLoader().loadAsync(file)
+    early.set(file, image)
+    image.catch(() => {
+      if (early.get(file) === image) early.delete(file)
+    })
+  }
+}
+/** العالم اتبنى (أو الطالب طلع تانية): مش محتاجين نمسك الصور في الذاكرة */
+function dropEarly(): void {
+  early.clear()
+  earlyCode = null
+}
 // صور الشارع نفسه: الشارع بيظهر مرة واحدة لما يكملوا، بدل ما يبان أسود وهو بيتجمّع (وقبلها خلفية هادية من styles.css)
 const worldFiles: Promise<void>[] = []
 function loadNow(url: string, done?: () => void): THREE.Texture {
@@ -279,6 +316,18 @@ function loadNow(url: string, done?: () => void): THREE.Texture {
   const loaded = (t: THREE.Texture): void => {
     track(t, file)
     done?.()
+  }
+  const ready = early.get(file)
+  if (ready) {
+    // نزلت بدري (preloadHarbor) أو لسه بتنزل: ناخدها هي، من غير طلب تاني
+    const tex = new THREE.Texture()
+    const use = (image: unknown): void => {
+      tex.image = image
+      tex.needsUpdate = true
+      loaded(tex)
+    }
+    ready.then(use, () => loader.load(file, (t) => use(t.image), undefined, () => done?.()))
+    return tex
   }
   return loader.load(file, loaded, undefined, () => done?.())
 }
@@ -550,6 +599,7 @@ export class Game {
     this.pendingModels = Math.max(0, this.pendingModels - 1)
     if (this.pendingModels === 0) startLater()
     this.emit(true)
+    if (this.pendingModels === 0) for (const fn of this.onLoaded.splice(0)) fn()
   }
   private disposed = false
   // يحمّل شخصية ويركّبها. لو النت قطع (أو جزء منها وقع) اللعبة بتفتح بالشكل البديل، ونفضل نحاول في الخلفية
@@ -913,6 +963,12 @@ export class Game {
   /** العالم والشخصيات كملوا تحميل، وينفع نجري. بيتسأل مباشرة بعد setWorld، قبل ما hud.loading يوصل للواجهة */
   get loaded(): boolean {
     return this.pendingModels === 0
+  }
+  private onLoaded: Array<() => void> = []
+  /** بينده مرة واحدة لما التحميل يكمل. ما نعتمدش على تغيّر hud.loading: لو كل حاجة نزلت بدري بتفتح وتقفل في نفس اللحظة */
+  whenLoaded(fn: () => void): void {
+    if (this.loaded) fn()
+    else this.onLoaded.push(fn)
   }
 
   toMenu(): void {
@@ -1308,15 +1364,19 @@ export class Game {
   private openWorld(): void {
     const job = ++this.worldJob
     HARBOR = this.world === 'harbor'
-    if (!HARBOR) return this.buildWorld()
+    if (!HARBOR) {
+      dropEarly()
+      return this.buildWorld()
+    }
     worldFiles.push(
-      import('./harbor').then(
+      (earlyCode ?? Promise.reject(new Error('not preloaded'))).catch(harborCode).then(
         async (m) => {
           if (job !== this.worldJob || this.disposed) return
           const from = worldFiles.length
           this.buildHarborWorld(m.buildHarbor)
           this.applyEnv()
           await Promise.all(worldFiles.slice(from))
+          dropEarly()
         },
         (e: unknown) => {
           // ملف العالم ما نزلش (النت قطع): نكمّل في القاهرة بدل شاشة فاضية. الأسئلة بتفضل بتاعة سنته

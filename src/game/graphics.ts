@@ -3,6 +3,7 @@
 // أغلب وقفات الرسومات على موبايلات ذاكرتها قليلة. فالموبايل اللي ذاكرته 4 جيجا أو أقل، أو اللي الصورة وقفت عنده
 // قبل كده، بياخد نسخة نص المقاس من صور الشارع والسما (public/assets/lite)، وباقي الموبايلات بتاخد الأصلية.
 import * as THREE from 'three'
+import { HARBOR_FILES } from './harbor-files'
 
 // ---------- مستوى الرسم ----------
 const KEY = 'hg.gfx'
@@ -63,7 +64,7 @@ const LITE = new Set([
   'world/cart-new',
   'world/copper-stall',
   'world/balcony-soldiers',
-  ...['house-a', 'house-b', 'house-c', 'road-limestone', 'quay-stone', 'wall-stone', 'mashrabiya', 'rail-blue', 'props', 'fort', 'line-stone', 'napoleon', 'battle', 'water', 'barrels', 'net', 'cannon', 'stone'].map((n) => `sec3-c1/${n}`),
+  ...HARBOR_FILES,
 ])
 function liteUrl(url: string): string | null {
   const m = /^(.*\/assets\/)(.+)\.webp$/.exec(url)
