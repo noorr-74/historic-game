@@ -910,6 +910,11 @@ export class Game {
     this.trail.set(this.look.trail)
   }
 
+  /** العالم والشخصيات كملوا تحميل، وينفع نجري. بيتسأل مباشرة بعد setWorld، قبل ما hud.loading يوصل للواجهة */
+  get loaded(): boolean {
+    return this.pendingModels === 0
+  }
+
   toMenu(): void {
     this.reset()
     this.paused = false

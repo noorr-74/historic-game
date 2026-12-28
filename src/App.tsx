@@ -520,6 +520,9 @@ export default function App() {
   )
   useEffect(() => {
     if (!tutorialDue || !acct || needGrade || !onStart || hud.loading || starting) return
+    // اختيار السنة ممكن يكون بدّل العالم في نفس اللحظة، وhud.loading هنا لسه القديمة: نسأل اللعبة نفسها.
+    // لما العالم يكمل، hud.loading بتتغير والتدريب يبدأ من هنا تاني
+    if (!gameRef.current?.loaded) return
     setTutorialDue(false)
     tutorialRef.current = true
     scoreRef.current = 0
