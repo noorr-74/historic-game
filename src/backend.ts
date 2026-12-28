@@ -5,6 +5,7 @@ import type { Level } from './content/questions'
 import { toGrade, UNITS, type Grade } from './content/grades'
 import { QUESTIONS } from './content/question-bank'
 import * as progress from './progress'
+import { logError } from './errors'
 import { shopItem, type Equipped, type Slot } from './content/shop'
 
 export interface Account {
@@ -78,6 +79,8 @@ export const phoneOk = (p: string): boolean => /^01[0125]\d{8}$/.test(p)
 
 // ---------- الاتصال ----------
 export class ServerError extends Error {}
+/** ردود رفض عادية (اللعبة بتتصرف فيها)، ورفض hg_finish بيتسجل من App. أي رفض تاني عطل لازم نعرفه */
+const EXPECTED = /^(no_account|wrong_grade|not_enough|bad_phone|bad_name)$/
 
 async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
   let lastErr: unknown
@@ -100,6 +103,9 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
         } catch {
           // نسيبها نص
         }
+        // السيرفر مشغول أو واقع لحظة: زي قطع النت، نعيد المحاولة
+        if (res.status >= 500 || res.status === 429) throw new Error(`server busy: ${fn} ${res.status}`)
+        if (fn !== 'hg_finish' && !EXPECTED.test(msg)) logError(`server rejected: ${fn} ${msg.slice(0, 160)}`, 'backend.rpc')
         throw new ServerError(msg)
       }
       return (body ? JSON.parse(body) : null) as T
@@ -112,6 +118,7 @@ async function rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
       window.clearTimeout(timer)
     }
   }
+  if (lastErr instanceof Error && lastErr.message.startsWith('server busy')) logError(lastErr.message, 'backend.rpc')
   throw lastErr
 }
 
@@ -327,8 +334,9 @@ export async function answer(idx: number, choice: number | null): Promise<Answer
     const ok = !!q && choice !== null && choice === q.correct
     return { ok, correct: q?.correct ?? -1, points: ok ? 100 + Math.round(50 * Math.max(0, Math.min(1, (20 - secs) / 18))) : 0 }
   }
-  // لازم السؤال يكون اتسجل إنه ظهر الأول
-  await (shows.get(idx) ?? rpc('hg_show', { p_token: stored.token, p_round: roundId, p_idx: idx }))
+  // لازم السؤال يكون اتسجل إنه ظهر الأول. لو النت كان قاطع ساعتها نسجله دلوقتي، بدل ما إجابة صح تتحسب غلط
+  const again = (): Promise<unknown> => rpc('hg_show', { p_token: stored!.token, p_round: roundId, p_idx: idx })
+  await (shows.get(idx)?.catch(again) ?? again())
   return rpc<AnswerResult>('hg_answer', { p_token: stored.token, p_round: roundId, p_idx: idx, p_choice: choice })
 }
 

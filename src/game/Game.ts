@@ -6,6 +6,7 @@ import { HARBOR_FILES } from './harbor-files'
 import type { World } from '../content/worlds'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
+import { visibleWait, withRetry } from './retry'
 import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track, wasAway } from './graphics'
 import { ICON_LANE, MID_LANE, STOPS, Tutorial, TUTORIAL_SPEED, type Gesture, type TutorialHud } from './tutorial'
 
@@ -272,7 +273,43 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 }
 
 // ---------- الصور (سبرايت) ----------
-const loader = new THREE.TextureLoader()
+const imageLoader = new THREE.ImageLoader()
+/** صورة مع إعادة المحاولة. ساعات المتصفح (والذاكرة مليانة) بيقول الصورة وصلت وهي فاضية: دي كمان تتعاد */
+const loadImage = (file: string): Promise<HTMLImageElement> =>
+  withRetry(async () => {
+    // نزلت بدري (preloadHarbor) أو لسه بتنزل: ناخدها هي، من غير طلب تاني
+    const img = await (early.get(file) ?? imageLoader.loadAsync(file))
+    if (!img.width) {
+      early.delete(file)
+      throw new Error('empty image')
+    }
+    return img
+  })
+/**
+ * بيحط الصورة في tex أول ما توصل، وsettled بتتنده مرة واحدة: وصلت، أو فشلت بعد كل المحاولات.
+ * لو فشلت بنفضل نحاول في الهدوء، وبتظهر لوحدها أول ما النت يرجع (من غيرها الحيطة سودا والعائق مش باين).
+ */
+function fillTexture(tex: THREE.Texture, file: string, settled?: () => void): void {
+  let rounds = 0
+  const attempt = (): void => {
+    loadImage(file).then(
+      (img) => {
+        tex.image = img
+        tex.needsUpdate = true
+        track(tex, file)
+        if (!rounds) settled?.()
+      },
+      () => {
+        if (!rounds) settled?.()
+        rounds++
+        // النت شغال والصورة لسه بتفشل: ده عطل لازم نعرفه
+        if (rounds === 2 && navigator.onLine) logError(`world image failed: ${file}`, 'Game.fillTexture')
+        if (rounds < 10) window.setTimeout(attempt, 6000)
+      },
+    )
+  }
+  attempt()
+}
 
 // ---------- تحميل إسكندرية بدري ----------
 /** صور بتنزل في الخلفية قبل ما العالم يتطلب، بنفس الرابط اللي العالم هيطلبه (الموبايل الضعيف: الخفيفة) */
@@ -297,7 +334,7 @@ export function preloadHarbor(): void {
   for (const name of HARBOR_FILES) {
     const file = texUrl(assetUrl(`${name}.webp`))
     if (early.has(file)) continue
-    const image = new THREE.ImageLoader().loadAsync(file)
+    const image = imageLoader.loadAsync(file)
     early.set(file, image)
     image.catch(() => {
       if (early.get(file) === image) early.delete(file)
@@ -312,28 +349,32 @@ function dropEarly(): void {
 // صور الشارع نفسه: الشارع بيظهر مرة واحدة لما يكملوا، بدل ما يبان أسود وهو بيتجمّع (وقبلها خلفية هادية من styles.css)
 const worldFiles: Promise<void>[] = []
 function loadNow(url: string, done?: () => void): THREE.Texture {
-  const file = texUrl(url)
-  const loaded = (t: THREE.Texture): void => {
-    track(t, file)
-    done?.()
-  }
-  const ready = early.get(file)
-  if (ready) {
-    // نزلت بدري (preloadHarbor) أو لسه بتنزل: ناخدها هي، من غير طلب تاني
-    const tex = new THREE.Texture()
-    const use = (image: unknown): void => {
-      tex.image = image
-      tex.needsUpdate = true
-      loaded(tex)
-    }
-    ready.then(use, () => loader.load(file, (t) => use(t.image), undefined, () => done?.()))
-    return tex
-  }
-  return loader.load(file, loaded, undefined, () => done?.())
+  const tex = new THREE.Texture()
+  fillTexture(tex, texUrl(url), done)
+  return tex
 }
+// صورة طلبها معلّق (لا وصلت ولا فشلت) ما توقفش زرار "ابدأ" للأبد. النت البطيء عادي: طول ما فيه صور بتوصل بنستنى
+const STALL_MS = 20_000
+let progressAt = 0
 function loadWorld(url: string): THREE.Texture {
   let tex!: THREE.Texture
-  worldFiles.push(new Promise((done) => (tex = loadNow(url, done))))
+  progressAt = performance.now()
+  worldFiles.push(
+    new Promise((done) => {
+      const watch = window.setInterval(() => {
+        if (document.hidden) progressAt = performance.now()
+        if (performance.now() - progressAt < STALL_MS) return
+        window.clearInterval(watch)
+        logError(`load stalled: ${url}`, 'Game.loadWorld')
+        done()
+      }, 1000)
+      tex = loadNow(url, () => {
+        progressAt = performance.now()
+        window.clearInterval(watch)
+        done()
+      })
+    }),
+  )
   return tex
 }
 // حاجات مش باينة في أول الجولة (قلعة الليل ونور الفوانيس): بتتحمّل في الهدوء بعد ما الشخصيات تخلص، فما تعطّلش زرار ابدأ
@@ -341,14 +382,7 @@ const later: Array<() => void> = []
 let laterStarted = false
 function loadLater(url: string): THREE.Texture {
   const tex = new THREE.Texture()
-  const go = (): void => {
-    const file = texUrl(url)
-    new THREE.ImageLoader().load(file, (img) => {
-      tex.image = img
-      tex.needsUpdate = true
-      track(tex, file)
-    })
-  }
+  const go = (): void => fillTexture(tex, texUrl(url))
   if (laterStarted) go()
   else later.push(go)
   return tex
@@ -357,6 +391,10 @@ function startLater(): void {
   laterStarted = true
   for (const go of later.splice(0)) go()
 }
+/** أطول انتظار لموديل شخصية قبل ما اللعبة تفتح من غيره */
+const MODEL_WAIT_MS = 45_000
+/** أطول انتظار لكود عالم إسكندرية قبل ما نكمّل في القاهرة */
+const CODE_WAIT_MS = 45_000
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
 // ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
@@ -592,7 +630,8 @@ export class Game {
   // اللي لسه ما خلصش تحميل (ينجح أو يفشل): الشخصيتين وصور الشارع؛ زر البدء ينتظر صفرها
   private pendingModels = 3
   private showWorld(): void {
-    this.container.classList.add('ready')
+    // السنة اتغيرت والعالم الأول لسه بينزل: الجديد هو اللي هيظهّر الشارع لما يكمل
+    if (this.worldJob === 1) this.container.classList.add('ready')
     this.modelDone()
   }
   private modelDone(): void {
@@ -635,7 +674,15 @@ export class Game {
       if (!idle || !navigator.onLine) window.setTimeout(again, 1500)
       else void attempt()
     }
-    void attempt().finally(() => this.modelDone())
+    // طلب معلّق من غير ما يفشل: نفتح بالشكل البديل، ولما الموديل يوصل بيركب لوحده
+    let settled = false
+    const stalled = visibleWait(MODEL_WAIT_MS).then(() => {
+      if (!settled && !this.disposed) logError(`load stalled: ${name}`, 'Game.loadModels')
+    })
+    void Promise.race([attempt(), stalled]).finally(() => {
+      settled = true
+      this.modelDone()
+    })
   }
   private fillLight = new THREE.DirectionalLight(0xfff2e0, 0)
   private introTurn = Math.PI
@@ -1368,26 +1415,35 @@ export class Game {
       dropEarly()
       return this.buildWorld()
     }
-    worldFiles.push(
-      (earlyCode ?? Promise.reject(new Error('not preloaded'))).catch(harborCode).then(
-        async (m) => {
-          if (job !== this.worldJob || this.disposed) return
-          const from = worldFiles.length
-          this.buildHarborWorld(m.buildHarbor)
-          this.applyEnv()
-          await Promise.all(worldFiles.slice(from))
-          dropEarly()
-        },
-        (e: unknown) => {
-          // ملف العالم ما نزلش (النت قطع): نكمّل في القاهرة بدل شاشة فاضية. الأسئلة بتفضل بتاعة سنته
-          logError('harbor failed: ' + String(e), 'Game.openWorld')
-          if (job !== this.worldJob || this.disposed) return
-          HARBOR = false
-          this.buildWorld()
-          this.reset()
-        },
-      ),
-    )
+    worldFiles.push(this.openHarbor(job))
+  }
+
+  /** عمرها ما بترمي خطأ: لو رمت، worldFiles كلها بتقع والطالب يفضل على "جاري التحميل" */
+  private async openHarbor(job: number): Promise<void> {
+    const stale = (): boolean => job !== this.worldJob || this.disposed
+    let what = 'failed'
+    try {
+      const timeout = visibleWait(CODE_WAIT_MS).then(() => Promise.reject(new Error('timeout')))
+      const m = await Promise.race([(earlyCode ?? Promise.reject(new Error('not preloaded'))).catch(() => withRetry(harborCode)), timeout])
+      if (stale()) return
+      what = 'build failed'
+      const from = worldFiles.length
+      this.buildHarborWorld(m.buildHarbor)
+      this.applyEnv()
+      await Promise.all(worldFiles.slice(from))
+      dropEarly()
+    } catch (e) {
+      // ملف العالم ما نزلش (النت قطع)، أو الموبايل ما قدرش يبنيه: نكمّل في القاهرة بدل شاشة فاضية. الأسئلة بتفضل بتاعة سنته
+      logError(`harbor ${what}: ${String(e)}`, 'Game.openWorld')
+      if (stale()) return
+      dropEarly()
+      this.clearWorld()
+      HARBOR = false
+      const from = worldFiles.length
+      this.buildWorld()
+      this.reset()
+      await Promise.all(worldFiles.slice(from))
+    }
   }
 
   /** سنة الطالب اتحددت أو اتغيرت (دخول، اختيار السنة، خروج): نبدّل العالم. من شاشة البداية بس */
@@ -1396,6 +1452,20 @@ export class Game {
     this.world = world
     this.container.classList.remove('ready')
     this.pendingModels += 1
+    this.clearWorld()
+    const from = worldFiles.length
+    this.openWorld()
+    this.reset()
+    this.emit(true)
+    const job = this.worldJob
+    void Promise.all(worldFiles.slice(from)).then(() => {
+      if (this.disposed) return
+      if (job === this.worldJob) this.container.classList.add('ready')
+      this.modelDone()
+    })
+  }
+
+  private clearWorld(): void {
     for (const o of this.worldParts) {
       this.scene.remove(o)
       // نفضّي كارت الشاشة من العالم القديم (الموبايلات الضعيفة ما تستحملش الاتنين)
@@ -1413,16 +1483,6 @@ export class Game {
     this.props = []
     this.dashes = []
     this.lanterns = []
-    const from = worldFiles.length
-    this.openWorld()
-    this.reset()
-    this.emit(true)
-    const job = this.worldJob
-    void Promise.all(worldFiles.slice(from)).then(() => {
-      if (this.disposed) return
-      if (job === this.worldJob) this.container.classList.add('ready')
-      this.modelDone()
-    })
   }
 
   private buildHarborWorld(build: typeof import('./harbor').buildHarbor): void {
@@ -1648,6 +1708,9 @@ export class Game {
   // ---------- الإيقاف المؤقت ----------
   // اللعبة كلها بتتجمد مكانها (الشارع والمستر ومحمد علي والمؤقتات)، والصورة تفضل ظاهرة
   private paused = false
+  get isPaused(): boolean {
+    return this.paused
+  }
   setPaused(on: boolean): void {
     this.paused = on
     this.jumpBuffer = 0

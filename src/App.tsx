@@ -123,10 +123,10 @@ function shuffledChoices(q: RoundQuestion): { choices: string[]; order: number[]
 }
 
 /** النجوم والعنوان حسب الإجابات الصحيحة. لو اتمسك قبل القلعة: نجمتين بالكتير ومن غير "قفلت" */
-function verdict(won: boolean, correct: number): { stars: number; crown: boolean; title: string } {
+function verdict(won: boolean, correct: number, unit: string): { stars: number; crown: boolean; title: string } {
   if (!won) return correct >= 12 ? { stars: 2, crown: false, title: 'قربت يا بطل' } : { stars: 1, crown: false, title: 'اتمسكت.. ارجع ذاكر' }
   if (correct >= QUESTION_COUNT) return { stars: 3, crown: true, title: 'أسطورة التاريخ' }
-  if (correct >= 17) return { stars: 3, crown: false, title: 'قفلت الوحدة الأولى' }
+  if (correct >= 17) return { stars: 3, crown: false, title: `قفلت ${unit}` }
   if (correct >= 12) return { stars: 2, crown: false, title: 'قربت يا بطل' }
   return { stars: 1, crown: false, title: 'نجوت.. بس ارجع ذاكر' }
 }
@@ -246,7 +246,12 @@ export default function App() {
         },
         onQuestion: (index) => {
           const q = tutorialRef.current ? TUTORIAL_QUESTION : roundRef.current[index]
-          if (!q) return
+          if (!q) {
+            // السيرفر رجّع أسئلة أقل من 20: نعدّيه، بدل ما الجري يفضل واقف مستني سؤال مش موجود
+            logError(`question missing: ${index}`, 'App.onQuestion')
+            gameRef.current?.answerQuestion(true)
+            return
+          }
           if (!tutorialRef.current) backend.show(index)
           audio.play('question')
           const { choices, order } = shuffledChoices(q)
@@ -322,12 +327,19 @@ export default function App() {
       console.warn('start round failed', e)
       const why = e instanceof backend.ServerError ? e.message : ''
       if (why === 'wrong_grade') setAcct(backend.account())
+      if (why === 'no_account' && !(await backend.refreshAccount())) {
+        // الحساب اتشال من السيرفر واللعبة مفتوحة: يرجع لشاشة الدخول
+        setAcct(null)
+        goHome()
+      }
       setStartError(
         why === 'no_questions'
           ? 'أسئلة سنتك لسه بتتجهز'
           : why === 'wrong_grade'
             ? 'سنتك اتغيرت.. دوس ابدأ تاني'
-            : 'النت فاصل.. اتأكد من النت وجرّب تاني',
+            : why === 'no_account'
+              ? 'سجّل رقمك تاني عشان تلعب'
+              : 'النت فاصل.. اتأكد من النت وجرّب تاني',
       )
       window.setTimeout(() => setStartError(''), 4000)
       return
@@ -335,6 +347,9 @@ export default function App() {
       startingRef.current = false
       setStarting(false)
     }
+    // لو بدأ من شاشة الإيقاف: بتتقفل دلوقتي بس، عشان لو النت فاصل يفضل شايف "كمّل" مش صورة واقفة
+    setPaused(false)
+    setResumeIn(0)
     // العد 3-2-1 من غير موسيقى
     audio.stopMusic()
     tutorialRef.current = false
@@ -554,10 +569,9 @@ export default function App() {
   }, [tutorialDone])
 
   const restartFromPause = useCallback(() => {
-    setPaused(false)
-    setResumeIn(0)
-    audio.musicLevel(1)
-    startRound()
+    void startRound().then(() => {
+      if (gameRef.current?.isPaused === false) audio.musicLevel(1)
+    })
   }, [startRound])
   useEffect(() => {
     if (resumeIn <= 0) return
@@ -920,9 +934,9 @@ export default function App() {
             <div>📝 حلّيت {num(hud.answered)} من {num(QUESTION_COUNT)}</div>
             <div>⭐ النقاط {num(score)}</div>
           </div>
-          <button className="pause-resume" onClick={resume}>▶ كمّل</button>
-          <button className="secondary" onClick={restartFromPause}>↺ ابدأ من الأول</button>
-          <button className="secondary" onClick={goHome}>🏠 الصفحة الرئيسية</button>
+          <button className="pause-resume" disabled={starting} onClick={resume}>▶ كمّل</button>
+          <button className="secondary" disabled={starting} onClick={restartFromPause}>{starting ? 'بنجهّز الأسئلة…' : '↺ ابدأ من الأول'}</button>
+          <button className="secondary" disabled={starting} onClick={goHome}>🏠 الصفحة الرئيسية</button>
         </div>
       )}
       {resumeIn > 0 && <div className="countdown">{num(resumeIn)}</div>}
@@ -990,7 +1004,7 @@ export default function App() {
 // ---------- كارت النتيجة ----------
 function ResultCard(props: { s: Summary; text: WorldText; onAgain(): void; onMistakes(): void; onBoard(): void; onHome(): void }) {
   const { s } = props
-  const v = verdict(s.won, s.correct)
+  const v = verdict(s.won, s.correct, UNITS[backend.account()?.grade ?? 'bac2'].name)
   const remaining = QUESTION_COUNT - s.answered
   const climbed = s.rankBefore > 0 && s.rank < s.rankBefore ? s.rankBefore - s.rank : 0
   return (
