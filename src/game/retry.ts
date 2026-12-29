@@ -13,3 +13,15 @@ export async function withRetry<T>(load: () => Promise<T>): Promise<T> {
   }
   return load()
 }
+
+/** الوقت بيتحسب والصفحة ظاهرة بس: وهي في الخلفية المتصفح بيوقّف التحميل أصلًا */
+export function visibleWait(ms: number): Promise<void> {
+  return new Promise((done) => {
+    let left = ms
+    const id = window.setInterval(() => {
+      if (document.hidden || (left -= 500) > 0) return
+      window.clearInterval(id)
+      done()
+    }, 500)
+  })
+}

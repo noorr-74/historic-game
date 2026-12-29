@@ -231,7 +231,12 @@ export default function App() {
         },
         onQuestion: (index) => {
           const q = tutorialRef.current ? TUTORIAL_QUESTION : roundRef.current[index]
-          if (!q) return
+          if (!q) {
+            // السيرفر رجّع أسئلة أقل من 20: نعدّيه، بدل ما الجري يفضل واقف مستني سؤال مش موجود
+            logError(`question missing: ${index}`, 'App.onQuestion')
+            gameRef.current?.answerQuestion(true)
+            return
+          }
           if (!tutorialRef.current) backend.show(index)
           audio.play('question')
           const { choices, order } = shuffledChoices(q)
@@ -305,13 +310,22 @@ export default function App() {
       qs = await backend.startRound()
     } catch (e) {
       console.warn('start round failed', e)
-      setStartError('النت فاصل.. اتأكد من النت وجرّب تاني')
+      const why = e instanceof backend.ServerError ? e.message : ''
+      if (why === 'no_account' && !(await backend.refreshAccount())) {
+        // الحساب اتشال من السيرفر واللعبة مفتوحة: يرجع لشاشة الدخول
+        setAcct(null)
+        goHome()
+      }
+      setStartError(why === 'no_account' ? 'سجّل رقمك تاني عشان تلعب' : 'النت فاصل.. اتأكد من النت وجرّب تاني')
       window.setTimeout(() => setStartError(''), 4000)
       return
     } finally {
       startingRef.current = false
       setStarting(false)
     }
+    // لو بدأ من شاشة الإيقاف: بتتقفل دلوقتي بس، عشان لو النت فاصل يفضل شايف "كمّل" مش صورة واقفة
+    setPaused(false)
+    setResumeIn(0)
     // العد 3-2-1 من غير موسيقى
     audio.stopMusic()
     tutorialRef.current = false
@@ -525,10 +539,9 @@ export default function App() {
   }, [tutorialDone])
 
   const restartFromPause = useCallback(() => {
-    setPaused(false)
-    setResumeIn(0)
-    audio.musicLevel(1)
-    startRound()
+    void startRound().then(() => {
+      if (gameRef.current?.isPaused === false) audio.musicLevel(1)
+    })
   }, [startRound])
   useEffect(() => {
     if (resumeIn <= 0) return
@@ -882,9 +895,9 @@ export default function App() {
             <div>📝 حلّيت {num(hud.answered)} من {num(QUESTION_COUNT)}</div>
             <div>⭐ النقاط {num(score)}</div>
           </div>
-          <button className="pause-resume" onClick={resume}>▶ كمّل</button>
-          <button className="secondary" onClick={restartFromPause}>↺ ابدأ من الأول</button>
-          <button className="secondary" onClick={goHome}>🏠 الصفحة الرئيسية</button>
+          <button className="pause-resume" disabled={starting} onClick={resume}>▶ كمّل</button>
+          <button className="secondary" disabled={starting} onClick={restartFromPause}>{starting ? 'بنجهّز الأسئلة…' : '↺ ابدأ من الأول'}</button>
+          <button className="secondary" disabled={starting} onClick={goHome}>🏠 الصفحة الرئيسية</button>
         </div>
       )}
       {resumeIn > 0 && <div className="countdown">{num(resumeIn)}</div>}

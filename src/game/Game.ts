@@ -4,6 +4,7 @@ import { loadMixamoCharacter, type MixamoCharacter, type MixamoOptions } from '.
 import { BLOCK_COUNT, BLOCK_LENGTH, BLOCK_START_Z, GATE_MIDDLE, buildDowntown, buildGate, pickDetail, type Downtown } from './downtown'
 import { setFez, Trail } from './cosmetics'
 import { logError } from '../errors'
+import { visibleWait, withRetry } from './retry'
 import { gfxLevel, noteLoss, openRenderer, pixelRatio, texUrl, track, wasAway } from './graphics'
 import { ICON_LANE, MID_LANE, STOPS, Tutorial, TUTORIAL_SPEED, type Gesture, type TutorialHud } from './tutorial'
 
@@ -187,6 +188,8 @@ const ease = (k: number): number => {
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 28
 const SLIDE_SECONDS = 0.7
+// أوطى وضع في حركة الزحلقة (نسبة من طول المقطع): بعده بيبدأ يقوم
+const SLIDE_LOW = 0.34
 // سحبة القفز اللي تيجي وهو لسه في الهوا تتحفظ المدة دي
 const JUMP_BUFFER = 0.18
 const STAND_HEIGHT = 1.8
@@ -252,20 +255,68 @@ function part(geo: THREE.BufferGeometry, color: number, sx: number, sy: number, 
 }
 
 // ---------- الصور (سبرايت) ----------
-const loader = new THREE.TextureLoader()
+const imageLoader = new THREE.ImageLoader()
+/** صورة مع إعادة المحاولة. ساعات المتصفح (والذاكرة مليانة) بيقول الصورة وصلت وهي فاضية: دي كمان تتعاد */
+const loadImage = (file: string): Promise<HTMLImageElement> =>
+  withRetry(async () => {
+    const img = await imageLoader.loadAsync(file)
+    if (!img.width) throw new Error('empty image')
+    return img
+  })
+/**
+ * بيحط الصورة في tex أول ما توصل، وsettled بتتنده مرة واحدة: وصلت، أو فشلت بعد كل المحاولات.
+ * لو فشلت بنفضل نحاول في الهدوء، وبتظهر لوحدها أول ما النت يرجع (من غيرها الحيطة سودا والعائق مش باين).
+ */
+function fillTexture(tex: THREE.Texture, file: string, settled?: () => void): void {
+  let rounds = 0
+  const attempt = (): void => {
+    loadImage(file).then(
+      (img) => {
+        tex.image = img
+        tex.needsUpdate = true
+        track(tex, file)
+        if (!rounds) settled?.()
+      },
+      () => {
+        if (!rounds) settled?.()
+        rounds++
+        // النت شغال والصورة لسه بتفشل: ده عطل لازم نعرفه
+        if (rounds === 2 && navigator.onLine) logError(`world image failed: ${file}`, 'Game.fillTexture')
+        if (rounds < 10) window.setTimeout(attempt, 6000)
+      },
+    )
+  }
+  attempt()
+}
 // صور الشارع نفسه: الشارع بيظهر مرة واحدة لما يكملوا، بدل ما يبان أسود وهو بيتجمّع (وقبلها خلفية هادية من styles.css)
 const worldFiles: Promise<void>[] = []
 function loadNow(url: string, done?: () => void): THREE.Texture {
-  const file = texUrl(url)
-  const loaded = (t: THREE.Texture): void => {
-    track(t, file)
-    done?.()
-  }
-  return loader.load(file, loaded, undefined, () => done?.())
+  const tex = new THREE.Texture()
+  fillTexture(tex, texUrl(url), done)
+  return tex
 }
+// صورة طلبها معلّق (لا وصلت ولا فشلت) ما توقفش زرار "ابدأ" للأبد. النت البطيء عادي: طول ما فيه صور بتوصل بنستنى
+const STALL_MS = 20_000
+let progressAt = 0
 function loadWorld(url: string): THREE.Texture {
   let tex!: THREE.Texture
-  worldFiles.push(new Promise((done) => (tex = loadNow(url, done))))
+  progressAt = performance.now()
+  worldFiles.push(
+    new Promise((done) => {
+      const watch = window.setInterval(() => {
+        if (document.hidden) progressAt = performance.now()
+        if (performance.now() - progressAt < STALL_MS) return
+        window.clearInterval(watch)
+        logError(`load stalled: ${url}`, 'Game.loadWorld')
+        done()
+      }, 1000)
+      tex = loadNow(url, () => {
+        progressAt = performance.now()
+        window.clearInterval(watch)
+        done()
+      })
+    }),
+  )
   return tex
 }
 // حاجات مش باينة في أول الجولة (قلعة الليل ونور الفوانيس): بتتحمّل في الهدوء بعد ما الشخصيات تخلص، فما تعطّلش زرار ابدأ
@@ -273,14 +324,7 @@ const later: Array<() => void> = []
 let laterStarted = false
 function loadLater(url: string): THREE.Texture {
   const tex = new THREE.Texture()
-  const go = (): void => {
-    const file = texUrl(url)
-    new THREE.ImageLoader().load(file, (img) => {
-      tex.image = img
-      tex.needsUpdate = true
-      track(tex, file)
-    })
-  }
+  const go = (): void => fillTexture(tex, texUrl(url))
   if (laterStarted) go()
   else later.push(go)
   return tex
@@ -289,6 +333,8 @@ function startLater(): void {
   laterStarted = true
   for (const go of later.splice(0)) go()
 }
+/** أطول انتظار لموديل شخصية قبل ما اللعبة تفتح من غيره */
+const MODEL_WAIT_MS = 45_000
 const spriteMaterials = new Map<string, THREE.SpriteMaterial>()
 
 // ملفات world/… وround/… في مجلداتها داخل assets، وغيرها في assets/cairo
@@ -567,7 +613,15 @@ export class Game {
       if (!idle || !navigator.onLine) window.setTimeout(again, 1500)
       else void attempt()
     }
-    void attempt().finally(() => this.modelDone())
+    // طلب معلّق من غير ما يفشل: نفتح بالشكل البديل، ولما الموديل يوصل بيركب لوحده
+    let settled = false
+    const stalled = visibleWait(MODEL_WAIT_MS).then(() => {
+      if (!settled && !this.disposed) logError(`load stalled: ${name}`, 'Game.loadModels')
+    })
+    void Promise.race([attempt(), stalled]).finally(() => {
+      settled = true
+      this.modelDone()
+    })
   }
   private fillLight = new THREE.DirectionalLight(0xfff2e0, 0)
   private introTurn = Math.PI
@@ -645,6 +699,9 @@ export class Game {
   /** ارتفاع الأرض تحت المستر دلوقتي: 0 أو سطح صندوق/عربية واقف فوقه */
   private ground = 0
   private slideT = 0
+  /** مكان حركة الزحلقة (0..1). من slideT مش من وقت المقطع: لو سحب لتحت تاني وهو بيتزحلق يفضل نازل، بدل ما المقطع يخلص ويتجمّد واقف */
+  private slideAnim = 0
+  private slideFloor = 0
   private jumpBuffer = 0
   private invuln = 0
   private magnetT = 0
@@ -1603,6 +1660,9 @@ export class Game {
   // ---------- الإيقاف المؤقت ----------
   // اللعبة كلها بتتجمد مكانها (الشارع والمستر ومحمد علي والمؤقتات)، والصورة تفضل ظاهرة
   private paused = false
+  get isPaused(): boolean {
+    return this.paused
+  }
   setPaused(on: boolean): void {
     this.paused = on
     this.jumpBuffer = 0
@@ -1675,6 +1735,7 @@ export class Game {
     if (!this.canControl() || !this.allowed('down')) return
     this.jumpBuffer = 0
     if (this.slideT <= 0) this.cb.onSound?.('slide')
+    this.slideFloor = this.slideT > 0 ? SLIDE_LOW : 0
     if (this.y > this.ground + 0.01) this.vy = -16
     this.slideT = SLIDE_SECONDS
   }
@@ -1954,12 +2015,18 @@ export class Game {
           m.play('jump', 0.06, { once: true, timeScale: m.actions.jump.getClip().duration / ((2 * JUMP_VELOCITY) / GRAVITY), restart: true })
           break
         case 'slide':
-          m.play('slide', 0.05, { once: true, timeScale: m.actions.slide.getClip().duration / SLIDE_SECONDS, restart: true })
+          m.play('slide', 0.05, { once: true, timeScale: 0, restart: true })
+          this.slideAnim = 0
           break
         // بعد السقوط ينهض بمزج أبطأ حتى لا يقفز فجأة من الاستلقاء للجري
         case 'run': m.play('run', prev === 'trip' ? 0.3 : 0.15, { restart: true }); break
         default: m.play('idle', 0.2, { restart: true })
       }
+    }
+    if (key === 'slide') {
+      const want = Math.max(this.slideFloor, 1 - this.slideT / SLIDE_SECONDS)
+      this.slideAnim += THREE.MathUtils.clamp(want - this.slideAnim, -dt * 6, dt * 6)
+      m.actions.slide.time = this.slideAnim * m.actions.slide.getClip().duration
     }
     if (key === 'run') m.actions.run.timeScale = Math.max(0.7, speed / 16)
 
